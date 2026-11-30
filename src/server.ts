@@ -29,8 +29,8 @@ function sendJson(res: http.ServerResponse, status: number, body: unknown): void
   res.end(JSON.stringify(body));
   }
 
-function readRawBody(req: http.IncomingMessage, maxBytes: number) {
-  return new Promise((resolve, reject) => {
+function readRawBody(req: http.IncomingMessage, maxBytes: number): Promise<Buffer> {
+  return new Promise<Buffer>((resolve, reject) => {
     const chunks: Buffer[] = [];
     let size = 0;
 
@@ -50,7 +50,7 @@ function readRawBody(req: http.IncomingMessage, maxBytes: number) {
 
 // Verify chữ ký meta 
 function verifySignature(rawBody: Buffer, header: string | undefined, secret: string): boolean {
-  if(!header?.startsWith("sha256")) {
+  if(!header?.startsWith("sha256=")) {
     return false;
   }
 
@@ -90,8 +90,37 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
+    if (method === "POST" && pathname === "/webhook") {
+      const rawBody = await readRawBody(req, MAX_BODY_BYTES);
+      const sigHeader = req.headers["x-hub-signature-256"];
+      const signature = Array.isArray(sigHeader) ? sigHeader[0] : sigHeader;
+
+      if (!verifySignature(rawBody, signature, APP_SECRET)) {
+        sendJson(res, 403, { error: "Forbidden" });
+        return;
+      }
+
+      let payload: unknown;
+      try {
+        payload = JSON.parse(rawBody.toString("utf8"));
+      } catch {
+        sendJson(res, 400, { error: "Invalid JSON" });
+        return;
+      }
+
+      console.log("webhook payload:", payload);
+      res.writeHead(200, { "Content-Type": "text/plain; charset=utf-8" });
+      res.end("EVENT_RECEIVED");
+      return;
+    }
+
     sendJson(res, 404, { error: "Not Found" });
   } catch (err) {
+    if (err instanceof Error && err.message === "BODY TOO LARGE") {
+      sendJson(res, 413, { error: "Payload Too Large" });
+      return;
+    }
+
     console.error("request error:", err);
     if (!res.headersSent) {
       sendJson(res, 500, { error: "Internal Server Error" });
