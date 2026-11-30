@@ -64,6 +64,7 @@ function verifySignature(rawBody: Buffer, header: string | undefined, secret: st
   return crypto.timingSafeEqual(received, expected);
 }
 
+// PHẦN 5: handler async + try/catch để await readRawBody và bắt lỗi chung
 const server = http.createServer(async (req, res) => {
   try {
     const method = req.method ?? "GET";
@@ -90,6 +91,7 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
+    // PHẦN 6: POST /webhook - đọc raw body, verify chữ ký, parse JSON, ACK 200
     if (method === "POST" && pathname === "/webhook") {
       const rawBody = await readRawBody(req, MAX_BODY_BYTES);
       const sigHeader = req.headers["x-hub-signature-256"];
