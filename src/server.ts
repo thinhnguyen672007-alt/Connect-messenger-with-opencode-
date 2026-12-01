@@ -1,5 +1,6 @@
 import http from "node:http";
 import crypto from "node:crypto";
+import { extractMessages } from "./meta/parser.js";
 
 const HOST = "127.0.0.1";
 const PORT = 3000;
@@ -110,7 +111,9 @@ const server = http.createServer(async (req, res) => {
         return;
       }
 
-      console.log("webhook payload:", payload);
+      const messages = extractMessages(payload);
+      console.log("webhook messages:", messages.length);
+
       res.writeHead(200, { "Content-Type": "text/plain; charset=utf-8" });
       res.end("EVENT_RECEIVED");
       return;
