@@ -54,14 +54,14 @@ function verifySignature(rawBody: Buffer, header: string | undefined, secret: st
     return false;
   }
 
-  const received = Buffer.from(header.slice("sha256=".length), "hex");
-  const expected = crypto.createHmac("sha256", secret).update(rawBody).digest();
+  const received = Buffer.from(header.slice("sha256=".length), "hex"); // chữ ký nhận từ meta gửi về 
+  const expected = crypto.createHmac("sha256", secret).update(rawBody).digest();// chữ ký kỳ vọng tạo ra trwuocs 
 
   if(received.length != expected.length) {
     return false;
   }
 
-  return crypto.timingSafeEqual(received, expected);
+  return crypto.timingSafeEqual(received, expected); // so sánh giá trị 
 }
 
 // PHẦN 5: handler async + try/catch để await readRawBody và bắt lỗi chung
