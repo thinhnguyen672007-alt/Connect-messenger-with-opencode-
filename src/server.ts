@@ -112,7 +112,13 @@ const server = http.createServer(async (req, res) => {
       }
 
       const messages = extractMessages(payload);
-      console.log("webhook messages:", messages.length);
+      for (const message of messages) {
+        console.log("webhook message:", {
+          mid: message.mid,
+          senderId: message.senderId,
+          text: message.text,
+        });
+      }
 
       res.writeHead(200, { "Content-Type": "text/plain; charset=utf-8" });
       res.end("EVENT_RECEIVED");
