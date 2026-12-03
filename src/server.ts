@@ -1,6 +1,7 @@
 import http from "node:http";
 import crypto from "node:crypto";
 import { extractMessages } from "./meta/parser.js";
+import { DedupeStore } from "./dedupe.js";
 
 const HOST = "127.0.0.1";
 const PORT = 3000;
@@ -23,6 +24,8 @@ if(!Number.isInteger(PORT) || PORT < 1 || PORT > 65535) {
   console.warn("warning: PORT must be in range from 1 to 65535");
   process.exit(1);
 }
+
+const store = new DedupeStore();
 
 // chung một function sendjson
 function sendJson(res: http.ServerResponse, status: number, body: unknown): void {
@@ -112,13 +115,29 @@ const server = http.createServer(async (req, res) => {
       }
 
       const messages = extractMessages(payload);
+      let processed = 0;
+      let skipped = 0;
+
       for (const message of messages) {
+        if (!store.markIfNew(message.mid)) {
+          skipped++;
+          continue;
+        }
+
+        processed++;
         console.log("webhook message:", {
           mid: message.mid,
           senderId: message.senderId,
           text: message.text,
         });
       }
+
+      console.log("webhook summary:", {
+        received: messages.length,
+        processed,
+        skipped,
+        storeSize: store.size,
+      });
 
       res.writeHead(200, { "Content-Type": "text/plain; charset=utf-8" });
       res.end("EVENT_RECEIVED");
