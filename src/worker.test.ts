@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { openDb } from "./db.js";
 import { MessageQueue } from "./queue.js";
 import type { QueuedMessage } from "./queue.js";
+import { SqliteStore } from "./store.js";
 import { Worker } from "./worker.js";
 
 function msg(mid: string): QueuedMessage {
@@ -49,4 +54,53 @@ assert.ok(errors[0].includes("worker failed: bad boom"), "failure log names the 
 assert.deepEqual(events, ["m2"], "job after the failure still processes");
 assert.equal(failingQueue.size, 0, "queue drained after failure");
 
-console.log("worker ok");
+const dir = mkdtempSync(join(tmpdir(), "worker-test-"));
+const db = openDb(join(dir, "test.db"));
+const store = new SqliteStore(db);
+
+try {
+  const successQueue = new MessageQueue();
+  store.accept(msg("good"));
+  successQueue.enqueue(msg("good"));
+  const successWorker = new Worker(successQueue, {
+    log: () => {},
+    process: async () => {},
+    store,
+  });
+  successWorker.start();
+  await successWorker.drain();
+
+  const good = db
+    .prepare("SELECT processed_at FROM messages WHERE mid = ?")
+    .get("good") as { processed_at: number | null };
+  assert.notEqual(good.processed_at, null, "successful job records processed_at");
+
+  const failureQueue = new MessageQueue();
+  store.accept(msg("bad"));
+  store.accept(msg("after"));
+  failureQueue.enqueue(msg("bad"));
+  failureQueue.enqueue(msg("after"));
+  const failureWorker = new Worker(failureQueue, {
+    log: () => {},
+    process: async (job) => {
+      if (job.mid === "bad") throw new Error("boom");
+    },
+    store,
+  });
+  failureWorker.start();
+  await failureWorker.drain();
+
+  const bad = db
+    .prepare("SELECT processed_at FROM messages WHERE mid = ?")
+    .get("bad") as { processed_at: number | null };
+  const after = db
+    .prepare("SELECT processed_at FROM messages WHERE mid = ?")
+    .get("after") as { processed_at: number | null };
+  assert.equal(bad.processed_at, null, "failed job leaves processed_at null");
+  assert.notEqual(after.processed_at, null, "following job still completes");
+
+  console.log("worker ok");
+} finally {
+  db.close();
+  rmSync(dir, { recursive: true, force: true });
+}
