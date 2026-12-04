@@ -31,7 +31,7 @@ if(!Number.isInteger(PORT) || PORT < 1 || PORT > 65535) {
 
 const store = new DedupeStore();
 const queue = new MessageQueue();
-const worker = new Worker(queue, { delayMs: WORKER_DELAY_MS });
+const worker = new Worker(queue, { delayMs: WORKER_DELAY_MS, store });
 worker.start();
 
 // chung một function sendjson

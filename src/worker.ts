@@ -1,10 +1,12 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import type { MessageQueue, QueuedMessage } from "./queue.js";
+import type { SqliteStore } from "./store.js";
 
 export type WorkerOptions = {
   delayMs?: number;
   log?: (message: string) => void;
   process?: (job: QueuedMessage) => void | Promise<void>;
+  store?: SqliteStore;
 };
 
 export class Worker {
@@ -12,17 +14,19 @@ export class Worker {
   private readonly delayMs: number;
   private readonly log: (message: string) => void;
   private readonly process?: (job: QueuedMessage) => void | Promise<void>;
+  private readonly store?: SqliteStore;
 
   private running = false;
   private pumping = false;
   private inFlight = false;
   private drainWaiters: Array<() => void> = [];
 
-  constructor(queue: MessageQueue, { delayMs = 0, log = console.log, process }: WorkerOptions = {}) {
+  constructor(queue: MessageQueue, { delayMs = 0, log = console.log, process, store }: WorkerOptions = {}) {
     this.queue = queue;
     this.delayMs = delayMs;
     this.log = log;
     this.process = process;
+    this.store = store;
   }
 
   async processMessage(job: QueuedMessage): Promise<void> {
@@ -61,6 +65,7 @@ export class Worker {
       this.inFlight = true;
       try {
         await this.processMessage(job);
+        this.store?.markProcessed(job.mid);
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
         this.log(`worker failed: ${job.mid} ${message}`);
