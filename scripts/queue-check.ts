@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import { spawn } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 
 const HOST = "127.0.0.1";
 const PORT = 3000;
@@ -31,26 +34,44 @@ const rawBody = JSON.stringify(payload);
 const validSignature =
   "sha256=" + crypto.createHmac("sha256", APP_SECRET).update(rawBody).digest("hex");
 
+const dbDir = fs.mkdtempSync(path.join(os.tmpdir(), "messenger-queue-"));
+const dbPath = path.join(dbDir, "data.db");
+
 const child = spawn("npx", ["tsx", "src/server.ts"], {
-  env: { ...process.env, VERIFY_TOKEN, APP_SECRET, WORKER_DELAY_MS: String(WORKER_DELAY_MS) },
+  env: {
+    ...process.env,
+    VERIFY_TOKEN,
+    APP_SECRET,
+    WORKER_DELAY_MS: String(WORKER_DELAY_MS),
+    DB_PATH: dbPath,
+  },
   stdio: ["ignore", "pipe", "pipe"],
   detached: process.platform !== "win32",
 });
 
 let stdout = "";
 let stderr = "";
+let exitInfo: string | null = null;
 child.stdout?.on("data", (chunk: Buffer) => {
   stdout += chunk.toString("utf8");
 });
 child.stderr?.on("data", (chunk: Buffer) => {
   stderr += chunk.toString("utf8");
 });
+child.on("exit", (code, signal) => {
+  exitInfo = `code=${code} signal=${signal}`;
+});
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+function ensureChildAlive(): void {
+  if (exitInfo) throw new Error(`server exited early (${exitInfo})\nstdout:\n${stdout}\nstderr:\n${stderr}`);
+}
 
 async function waitForHealth(timeoutMs = 15_000): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
+    ensureChildAlive();
     try {
       const res = await fetch(`${BASE_URL}/health`);
       await res.text();
@@ -58,12 +79,13 @@ async function waitForHealth(timeoutMs = 15_000): Promise<void> {
     } catch {}
     await sleep(100);
   }
-  throw new Error(`server did not become healthy\nstderr:\n${stderr}`);
+  throw new Error(`server did not become healthy\nstdout:\n${stdout}\nstderr:\n${stderr}`);
 }
 
 async function waitForProcessed(timeoutMs = 15_000, from = 0): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
+    ensureChildAlive();
     const text = stdout.slice(from);
     if (mids.every((mid) => text.includes(`worker processed: ${mid}`))) return;
     await sleep(50);
