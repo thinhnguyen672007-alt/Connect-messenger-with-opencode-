@@ -32,9 +32,9 @@ Where it stands today: only the first hop is real. The server answers the Meta v
 - [x] `GET /health`
 - [x] `GET /webhook` verification handshake
 - [x] Raw body reader with a 1 MB cap (groundwork for signature checks)
-- [ ] `POST /webhook` with HMAC-SHA256 signature verification (`APP_SECRET`)
+- [x] `POST /webhook` with HMAC-SHA256 signature verification (`APP_SECRET`)
 - [x] Parse incoming message events
-- [x] Dedupe by  (in-memory store, fixed 24h TTL) — replayed deliveries are skipped, still ACK 200
+- [x] Dedupe by `mid` (in-memory store, fixed 24h TTL) — replayed deliveries are skipped, still ACK 200
 - [ ] Dispatch tasks to OpenCode
 - [ ] Reply to the user through the Messenger Send API
 
