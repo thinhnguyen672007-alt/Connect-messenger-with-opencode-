@@ -6,7 +6,7 @@
   "type": "module",
   "scripts": {
     "dev": "tsx watch --env-file=.env src/server.ts",
-    "test": "tsx src/meta/parser.test.ts && tsx src/dedupe.test.ts && tsx src/queue.test.ts && tsx src/worker.test.ts",
+    "test": "tsx src/meta/parser.test.ts && tsx src/db.test.ts && tsx src/store.test.ts && tsx src/queue.test.ts && tsx src/worker.test.ts",
     "build": "tsc",
     "start": "node --env-file=.env dist/server.js"
   },
