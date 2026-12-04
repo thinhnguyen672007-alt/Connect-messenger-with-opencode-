@@ -36,10 +36,10 @@ export class Worker {
     this.client = client;
   }
 
-  async processMessage(job: QueuedMessage): Promise<void> {
+  async processMessage(job: QueuedMessage): Promise<boolean> {
     if (this.process) {
       await this.process(job);
-      return;
+      return false;
     }
     if (this.client) {
       const reply = await this.client.generateReply(job.text);
@@ -54,10 +54,11 @@ export class Worker {
           latencyMs: reply.latencyMs,
         })}`,
       );
-      return;
+      return true;
     }
     await sleep(this.delayMs);
     this.log(`worker processed: ${job.mid}`);
+    return false;
   }
 
   start(): void {
@@ -86,8 +87,8 @@ export class Worker {
       if (!job) break;
       this.inFlight = true;
       try {
-        await this.processMessage(job);
-        this.store?.markProcessed(job.mid);
+        const completed = await this.processMessage(job);
+        if (!completed) this.store?.markProcessed(job.mid);
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
         this.log(`worker failed: ${job.mid} ${message}`);
