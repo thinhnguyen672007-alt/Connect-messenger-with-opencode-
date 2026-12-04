@@ -36,6 +36,7 @@ Where it stands today: only the first hop is real. The server answers the Meta v
 - [x] Parse incoming message events
 - [x] Dedupe by `mid` (in-memory store, fixed 24h TTL) — replayed deliveries are skipped, still ACK 200
 - [x] In-memory queue + worker — webhook enqueues and ACKs fast, worker processes sequentially in the background (503 when the queue is full, so Meta redelivers)
+- [x] SQLite persistence — dedupe marks and messages survive restarts (single-transaction accept, durable via PRIMARY KEY)
 - [ ] Dispatch tasks to OpenCode
 - [ ] Reply to the user through the Messenger Send API
 
