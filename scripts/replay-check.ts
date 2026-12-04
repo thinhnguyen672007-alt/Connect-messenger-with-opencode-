@@ -62,10 +62,10 @@ async function waitForHealth(timeoutMs = 15_000): Promise<void> {
   throw new Error(`server did not become healthy\nstderr:\n${stderr}`);
 }
 
-async function waitForOutput(pattern: RegExp, timeoutMs = 5_000): Promise<void> {
+async function waitForOutput(pattern: RegExp, timeoutMs = 5_000, from = 0): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
-    if (pattern.test(stdout)) return;
+    if (pattern.test(stdout.slice(from))) return;
     await sleep(50);
   }
   throw new Error(`timed out waiting for ${pattern}\nstdout:\n${stdout}\nstderr:\n${stderr}`);
@@ -96,13 +96,18 @@ async function main(): Promise<void> {
   await waitForHealth();
 
   assert.equal(await post(corruptSignature), 403, "corrupted signature must be rejected");
+
+  const firstOffset = stdout.length;
   assert.equal(await post(validSignature), 200, "first valid POST must ACK");
+  await waitForOutput(/webhook summary:.*enqueued: 1/, 5_000, firstOffset);
+  await waitForOutput(/worker processed: mid\.replay\.1/, 5_000, firstOffset);
+
+  const replayOffset = stdout.length;
   assert.equal(await post(validSignature), 200, "duplicate POST must still ACK");
+  await waitForOutput(/webhook summary:.*skipped: 1/, 5_000, replayOffset);
 
-  await waitForOutput(/skipped: 1/);
-
-  const occurrences = stdout.match(/mid\.replay\.1/g)?.length ?? 0;
-  assert.equal(occurrences, 1, `expected one message log, saw ${occurrences}`);
+  const processed = stdout.match(/worker processed: mid\.replay\.1/g)?.length ?? 0;
+  assert.equal(processed, 1, `expected one worker processed log, saw ${processed}`);
 }
 
 main()
