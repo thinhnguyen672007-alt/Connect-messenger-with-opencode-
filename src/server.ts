@@ -31,10 +31,12 @@ if(!Number.isInteger(PORT) || PORT < 1 || PORT > 65535) {
   process.exit(1);
 }
 
-const OPENCODE_URL = process.env.OPENCODE_URL ?? "http://127.0.0.1:4096";
-const client = new OpenCodeClient(OPENCODE_URL, {
-  timeoutMs: Number(process.env.OPENCODE_TIMEOUT_MS ?? 60000),
-});
+const OPENCODE_URL = process.env.OPENCODE_URL;
+const client = OPENCODE_URL
+  ? new OpenCodeClient(OPENCODE_URL, {
+      timeoutMs: Number(process.env.OPENCODE_TIMEOUT_MS ?? 60000),
+    })
+  : undefined;
 
 const db = openDb(process.env.DB_PATH ?? "./data.db");
 const store = new SqliteStore(db);
@@ -43,18 +45,22 @@ const worker = new Worker(queue, { delayMs: WORKER_DELAY_MS, store, client });
 worker.start();
 console.log("accepted but unprocessed:", store.countUnprocessed());
 
-void (async () => {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 2000);
-  try {
-    await fetch(`${OPENCODE_URL}/session`, { signal: controller.signal });
-    console.log("opencode reachable: yes");
-  } catch {
-    console.log("opencode reachable: no");
-  } finally {
-    clearTimeout(timer);
-  }
-})();
+if (OPENCODE_URL) {
+  void (async () => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 2000);
+    try {
+      await fetch(`${OPENCODE_URL}/session`, { signal: controller.signal });
+      console.log("opencode reachable: yes");
+    } catch {
+      console.log("opencode reachable: no");
+    } finally {
+      clearTimeout(timer);
+    }
+  })();
+} else {
+  console.log("opencode: not configured, worker in stub mode.");
+}
 
 // chung một function sendjson
 function sendJson(res: http.ServerResponse, status: number, body: unknown): void {
