@@ -61,6 +61,27 @@ export class SqliteStore {
     this.db.prepare("UPDATE messages SET processed_at = ? WHERE mid = ?").run(this.now(), mid);
   }
 
+  completeWithReply(mid: string, recipientId: string, replyText: string): void {
+    const timestamp = this.now();
+    this.db.exec("BEGIN");
+    try {
+      this.db
+        .prepare(
+          `INSERT INTO outbox
+            (mid, recipient_id, reply_text, status, attempts, created_at, updated_at)
+           VALUES (?, ?, ?, 'pending', 0, ?, ?)`,
+        )
+        .run(mid, recipientId, replyText, timestamp, timestamp);
+      this.db
+        .prepare("UPDATE messages SET processed_at = ? WHERE mid = ?")
+        .run(timestamp, mid);
+      this.db.exec("COMMIT");
+    } catch (err) {
+      this.db.exec("ROLLBACK");
+      throw err;
+    }
+  }
+
   countUnprocessed(): number {
     const row = this.db
       .prepare("SELECT COUNT(*) AS count FROM messages WHERE processed_at IS NULL")
