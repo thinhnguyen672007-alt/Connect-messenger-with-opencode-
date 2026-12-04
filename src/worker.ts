@@ -1,12 +1,14 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import type { MessageQueue, QueuedMessage } from "./queue.js";
 import type { SqliteStore } from "./store.js";
+import type { OpenCodeClient } from "./opencode.js";
 
 export type WorkerOptions = {
   delayMs?: number;
   log?: (message: string) => void;
   process?: (job: QueuedMessage) => void | Promise<void>;
   store?: SqliteStore;
+  client?: OpenCodeClient;
 };
 
 export class Worker {
@@ -15,23 +17,43 @@ export class Worker {
   private readonly log: (message: string) => void;
   private readonly process?: (job: QueuedMessage) => void | Promise<void>;
   private readonly store?: SqliteStore;
+  private readonly client?: OpenCodeClient;
 
   private running = false;
   private pumping = false;
   private inFlight = false;
   private drainWaiters: Array<() => void> = [];
 
-  constructor(queue: MessageQueue, { delayMs = 0, log = console.log, process, store }: WorkerOptions = {}) {
+  constructor(
+    queue: MessageQueue,
+    { delayMs = 0, log = console.log, process, store, client }: WorkerOptions = {},
+  ) {
     this.queue = queue;
     this.delayMs = delayMs;
     this.log = log;
     this.process = process;
     this.store = store;
+    this.client = client;
   }
 
   async processMessage(job: QueuedMessage): Promise<void> {
     if (this.process) {
       await this.process(job);
+      return;
+    }
+    if (this.client) {
+      const reply = await this.client.generateReply(job.text);
+      this.store!.completeWithReply(job.mid, job.senderId, reply.replyText);
+      this.log(`worker processed: ${job.mid}`);
+      this.log(
+        `opencode reply: ${JSON.stringify({
+          mid: job.mid,
+          sessionId: reply.sessionId,
+          finish: reply.finish,
+          tokens: reply.tokens,
+          latencyMs: reply.latencyMs,
+        })}`,
+      );
       return;
     }
     await sleep(this.delayMs);
