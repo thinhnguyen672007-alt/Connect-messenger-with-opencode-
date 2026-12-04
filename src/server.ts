@@ -1,7 +1,8 @@
 import http from "node:http";
 import crypto from "node:crypto";
 import { extractMessages } from "./meta/parser.js";
-import { DedupeStore } from "./dedupe.js";
+import { openDb } from "./db.js";
+import { SqliteStore } from "./store.js";
 import { MessageQueue } from "./queue.js";
 import { Worker } from "./worker.js";
 
@@ -29,10 +30,12 @@ if(!Number.isInteger(PORT) || PORT < 1 || PORT > 65535) {
   process.exit(1);
 }
 
-const store = new DedupeStore();
+const db = openDb(process.env.DB_PATH ?? "./data.db");
+const store = new SqliteStore(db);
 const queue = new MessageQueue();
 const worker = new Worker(queue, { delayMs: WORKER_DELAY_MS, store });
 worker.start();
+console.log("accepted but unprocessed:", store.countUnprocessed());
 
 // chung một function sendjson
 function sendJson(res: http.ServerResponse, status: number, body: unknown): void {
@@ -125,15 +128,28 @@ const server = http.createServer(async (req, res) => {
       let enqueued = 0;
       let skipped = 0;
       let dropped = 0;
+      let storageFailed = false;
 
       for (const message of messages) {
+        if (storageFailed) {
+          break;
+        }
+
         if (queue.size >= QUEUE_CAP) {
           dropped++;
           console.log("queue full, not marked:", message.mid);
           continue;
         }
 
-        if (!store.markIfNew(message.mid)) {
+        let fresh: boolean;
+        try {
+          fresh = store.accept(message);
+        } catch {
+          storageFailed = true;
+          break;
+        }
+
+        if (!fresh) {
           skipped++;
           continue;
         }
@@ -151,7 +167,7 @@ const server = http.createServer(async (req, res) => {
         queueSize: queue.size,
       });
 
-      if (dropped > 0) {
+      if (dropped > 0 || storageFailed) {
         res.writeHead(503, { "Content-Type": "text/plain; charset=utf-8" });
         res.end("SERVICE_UNAVAILABLE");
         return;

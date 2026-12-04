@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import { spawn } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 
 const HOST = "127.0.0.1";
 const PORT = 3000;
@@ -32,8 +35,11 @@ const validSignature =
 const corruptSignature =
   "sha256=" + crypto.createHmac("sha256", "wrong-secret").update(rawBody).digest("hex");
 
+const dbDir = fs.mkdtempSync(path.join(os.tmpdir(), "messenger-replay-"));
+const dbPath = path.join(dbDir, "data.db");
+
 const child = spawn("npx", ["tsx", "src/server.ts"], {
-  env: { ...process.env, VERIFY_TOKEN, APP_SECRET },
+  env: { ...process.env, VERIFY_TOKEN, APP_SECRET, DB_PATH: dbPath },
   stdio: ["ignore", "pipe", "pipe"],
   detached: process.platform !== "win32",
 });
