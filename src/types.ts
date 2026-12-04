@@ -1,5 +1,5 @@
 export type MessengerMessage = {
-  senderId: string;
+  senderId: string; 
   pageId: string;
   mid: string;
   text: string;
