@@ -2,10 +2,14 @@ import http from "node:http";
 import crypto from "node:crypto";
 import { extractMessages } from "./meta/parser.js";
 import { DedupeStore } from "./dedupe.js";
+import { MessageQueue } from "./queue.js";
+import { Worker } from "./worker.js";
 
 const HOST = "127.0.0.1";
 const PORT = 3000;
 const MAX_BODY_BYTES = 1024 * 1024;
+const QUEUE_CAP = 1000;
+const WORKER_DELAY_MS = Number(process.env.WORKER_DELAY_MS ?? 0);
 
 const VERIFY_TOKEN = process.env.VERIFY_TOKEN;
 const APP_SECRET = process.env.APP_SECRET;
@@ -26,6 +30,9 @@ if(!Number.isInteger(PORT) || PORT < 1 || PORT > 65535) {
 }
 
 const store = new DedupeStore();
+const queue = new MessageQueue();
+const worker = new Worker(queue, { delayMs: WORKER_DELAY_MS });
+worker.start();
 
 // chung một function sendjson
 function sendJson(res: http.ServerResponse, status: number, body: unknown): void {
@@ -115,29 +122,40 @@ const server = http.createServer(async (req, res) => {
       }
 
       const messages = extractMessages(payload);
-      let processed = 0;
+      let enqueued = 0;
       let skipped = 0;
+      let dropped = 0;
 
       for (const message of messages) {
+        if (queue.size >= QUEUE_CAP) {
+          dropped++;
+          console.log("queue full, not marked:", message.mid);
+          continue;
+        }
+
         if (!store.markIfNew(message.mid)) {
           skipped++;
           continue;
         }
 
-        processed++;
-        console.log("webhook message:", {
-          mid: message.mid,
-          senderId: message.senderId,
-          text: message.text,
-        });
+        queue.enqueue({ ...message, receivedAt: Date.now() });
+        enqueued++;
+        worker.kick();
       }
 
       console.log("webhook summary:", {
         received: messages.length,
-        processed,
+        enqueued,
         skipped,
-        storeSize: store.size,
+        dropped,
+        queueSize: queue.size,
       });
+
+      if (dropped > 0) {
+        res.writeHead(503, { "Content-Type": "text/plain; charset=utf-8" });
+        res.end("SERVICE_UNAVAILABLE");
+        return;
+      }
 
       res.writeHead(200, { "Content-Type": "text/plain; charset=utf-8" });
       res.end("EVENT_RECEIVED");
