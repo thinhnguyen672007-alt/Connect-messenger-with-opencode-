@@ -3,6 +3,20 @@ import type { MessengerMessage } from "./types.js";
 
 const TTL_MS = 24 * 60 * 60 * 1000;
 
+export type OutboxRow = {
+  id: number;
+  mid: string;
+  recipientId: string;
+  replyText: string;
+  status: string;
+  attempts: number;
+  lastError: string | null;
+  createdAt: number;
+  updatedAt: number;
+  sentAt: number | null;
+  sourceTimestamp: number;
+};
+
 export class SqliteStore {
   private readonly db: DatabaseSync;
   private readonly now: () => number;
@@ -80,6 +94,99 @@ export class SqliteStore {
       this.db.exec("ROLLBACK");
       throw err;
     }
+  }
+
+  listPendingOutbox(limit: number): OutboxRow[] {
+    const rows = this.db
+      .prepare(
+        `SELECT
+           outbox.id AS id,
+           outbox.mid AS mid,
+           outbox.recipient_id AS recipient_id,
+           outbox.reply_text AS reply_text,
+           outbox.status AS status,
+           outbox.attempts AS attempts,
+           outbox.last_error AS last_error,
+           outbox.created_at AS created_at,
+           outbox.updated_at AS updated_at,
+           outbox.sent_at AS sent_at,
+           messages.message_timestamp AS source_ts
+         FROM outbox
+         JOIN messages ON messages.mid = outbox.mid
+         WHERE outbox.status = 'pending'
+         ORDER BY outbox.created_at ASC, outbox.id ASC
+         LIMIT ?`,
+      )
+      .all(limit) as Array<{
+      id: number;
+      mid: string;
+      recipient_id: string;
+      reply_text: string;
+      status: string;
+      attempts: number;
+      last_error: string | null;
+      created_at: number;
+      updated_at: number;
+      sent_at: number | null;
+      source_ts: number;
+    }>;
+    return rows.map((row) => ({
+      id: row.id,
+      mid: row.mid,
+      recipientId: row.recipient_id,
+      replyText: row.reply_text,
+      status: row.status,
+      attempts: row.attempts,
+      lastError: row.last_error,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+      sentAt: row.sent_at,
+      sourceTimestamp: row.source_ts,
+    }));
+  }
+
+  markOutboxSent(id: number): void {
+    const timestamp = this.now();
+    this.db
+      .prepare(
+        "UPDATE outbox SET status = 'sent', sent_at = ?, updated_at = ? WHERE id = ? AND status = 'pending'",
+      )
+      .run(timestamp, timestamp, id);
+  }
+
+  recordOutboxFailure(
+    id: number,
+    error: string,
+    { terminal, maxAttempts }: { terminal: boolean; maxAttempts: number },
+  ): { attempts: number; status: string } {
+    const row = this.db
+      .prepare("SELECT attempts FROM outbox WHERE id = ?")
+      .get(id) as { attempts: number } | undefined;
+    const attempts = row ? row.attempts : 0;
+    const newAttempts = attempts + 1;
+    const status = terminal || newAttempts >= maxAttempts ? "failed" : "pending";
+    const lastError = error.slice(0, 500);
+    this.db
+      .prepare(
+        "UPDATE outbox SET attempts = ?, last_error = ?, status = ?, updated_at = ? WHERE id = ?",
+      )
+      .run(newAttempts, lastError, status, this.now(), id);
+    return { attempts: newAttempts, status };
+  }
+
+  markOutboxExpired(id: number): void {
+    this.db
+      .prepare(
+        "UPDATE outbox SET status = 'failed', last_error = 'response_window_expired', updated_at = ? WHERE id = ?",
+      )
+      .run(this.now(), id);
+  }
+
+  countPendingOutbox(): number {
+    const row = this.db
+      .prepare("SELECT COUNT(*) AS count FROM outbox WHERE status = 'pending'")
+      .get() as { count: number };
+    return row.count;
   }
 
   countUnprocessed(): number {
