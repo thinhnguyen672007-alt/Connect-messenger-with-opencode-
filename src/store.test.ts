@@ -85,6 +85,8 @@ try {
   assert.equal(reopened.accept(message("m2")), true, "new mid accepted past prune threshold");
   assert.equal(reopened.accept(message("m1")), true, "pruned mid accepts again");
 
+  db.prepare("DELETE FROM outbox WHERE mid = ?").run("m3");
+
   const fresh = db
     .prepare("SELECT COUNT(*) AS count FROM messages WHERE mid = ?")
     .get("m1") as { count: number };

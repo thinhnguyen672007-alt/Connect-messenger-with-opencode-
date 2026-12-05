@@ -205,6 +205,44 @@ try {
     db.close();
   }
 
+  now = BASE;
+  calls.length = 0;
+  {
+    const { db, store } = open("throttle");
+    seed(store, "m1", "user-1", "first");
+    now += 1;
+    seed(store, "m2", "user-2", "second");
+    respond = async () => {
+      throw new MessengerError("retryable", "graph:613/0: rate limited", 613);
+    };
+    const sender = new OutboxSender(store, client, { now: clock, log: () => {} });
+    await sender.tick();
+    assert.deepEqual(
+      calls.map((call) => call.recipientId),
+      ["user-1"],
+      "throttle stops the current tick",
+    );
+    assert.equal(outboxRow(db, "m1").status, "pending", "throttled row stays pending");
+    assert.equal(outboxRow(db, "m2").attempts, 0, "second row not attempted");
+    db.close();
+  }
+
+  now = BASE;
+  calls.length = 0;
+  {
+    const { db, store } = open("orphaned");
+    seed(store, "m1", "user-1", "orphan");
+    db.prepare("DELETE FROM messages WHERE mid = ?").run("m1");
+    respond = async () => ({ messageIds: ["m_orphan"], chunks: 1 });
+    const sender = new OutboxSender(store, client, { now: clock, log: () => {} });
+    await sender.tick();
+    const row = outboxRow(db, "m1");
+    assert.equal(row.status, "failed", "orphaned row is expired");
+    assert.equal(row.last_error, "response_window_expired");
+    assert.equal(calls.length, 0, "orphaned row never calls the client");
+    db.close();
+  }
+
   console.log("sender ok");
 } finally {
   rmSync(dir, { recursive: true, force: true });

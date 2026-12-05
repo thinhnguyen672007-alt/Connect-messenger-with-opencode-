@@ -99,7 +99,7 @@ export class OutboxSender {
         continue;
       }
 
-      if (this.now() > row.sourceTimestamp + WINDOW_MS) {
+      if (row.sourceTimestamp === null || this.now() > row.sourceTimestamp + WINDOW_MS) {
         this.store.markOutboxExpired(row.id);
         this.log(`outbox expired: ${row.mid} response window closed`);
         continue;
@@ -142,6 +142,7 @@ export class OutboxSender {
 
         if (error.graphCode === 4 || error.graphCode === 613) {
           this.throttleUntil = this.now() + THROTTLE_MS;
+          return;
         }
       }
     }

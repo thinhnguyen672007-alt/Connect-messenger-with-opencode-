@@ -14,7 +14,7 @@ export type OutboxRow = {
   createdAt: number;
   updatedAt: number;
   sentAt: number | null;
-  sourceTimestamp: number;
+  sourceTimestamp: number | null;
 };
 
 export class SqliteStore {
@@ -112,7 +112,7 @@ export class SqliteStore {
            outbox.sent_at AS sent_at,
            messages.message_timestamp AS source_ts
          FROM outbox
-         JOIN messages ON messages.mid = outbox.mid
+         LEFT JOIN messages ON messages.mid = outbox.mid
          WHERE outbox.status = 'pending'
          ORDER BY outbox.created_at ASC, outbox.id ASC
          LIMIT ?`,
@@ -128,7 +128,7 @@ export class SqliteStore {
       created_at: number;
       updated_at: number;
       sent_at: number | null;
-      source_ts: number;
+      source_ts: number | null;
     }>;
     return rows.map((row) => ({
       id: row.id,

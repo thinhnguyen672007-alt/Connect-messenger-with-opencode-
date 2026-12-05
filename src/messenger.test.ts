@@ -107,10 +107,24 @@ try {
   assert.equal(err.bucket, "retryable", "dropped response retryable");
 
   requests.length = 0;
+  script = (res) => send(res, 200, { message_id: "m_should_not" });
+  err = await capture(() => client.sendText("user_1", "   \n\t "));
+  assert.equal(err.bucket, "permanent", "whitespace-only text is permanent");
+  assert.equal(requests.length, 0, "empty reply sends no requests");
+
+  requests.length = 0;
   script = (res) => send(res, 500, { error: "boom" });
   err = await capture(() => client.sendText("user_1", "x"));
   assert.equal(err.bucket, "retryable", "HTTP 500 retryable");
   assert.match(err.lastError, /HTTP 500/);
+
+  requests.length = 0;
+  script = (res) =>
+    send(res, 500, {
+      error: { message: "server error", type: "OAuthException", code: 100 },
+    });
+  err = await capture(() => client.sendText("user_1", "x"));
+  assert.equal(err.bucket, "retryable", "HTTP 500 with graph code 100 retryable");
 
   requests.length = 0;
   script = (res) =>

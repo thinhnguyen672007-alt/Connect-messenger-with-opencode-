@@ -65,6 +65,9 @@ export class MessengerClient {
     text: string,
   ): Promise<{ messageIds: string[]; chunks: number }> {
     const chunks = splitMessageText(text);
+    if (chunks.length === 0) {
+      throw new MessengerError("permanent", "unknown: empty message text");
+    }
     const messageIds: string[] = [];
     for (const chunk of chunks) {
       messageIds.push(await this.sendChunk(recipientId, chunk));
@@ -76,31 +79,34 @@ export class MessengerClient {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), this.timeoutMs);
     let res: Response;
-    try {
-      res = await fetch(
-        `${this.baseUrl}/me/messages?access_token=${encodeURIComponent(this.token)}`,
-        {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({
-            recipient: { id: recipientId },
-            messaging_type: "RESPONSE",
-            message: { text: chunk },
-          }),
-          signal: controller.signal,
-        },
-      );
-    } catch (err) {
-      throw this.networkError(err);
-    } finally {
-      clearTimeout(timer);
-    }
-
     let body: unknown;
     try {
-      body = await res.json();
-    } catch {
-      body = undefined;
+      try {
+        res = await fetch(
+          `${this.baseUrl}/me/messages?access_token=${encodeURIComponent(this.token)}`,
+          {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({
+              recipient: { id: recipientId },
+              messaging_type: "RESPONSE",
+              message: { text: chunk },
+            }),
+            signal: controller.signal,
+          },
+        );
+      } catch (err) {
+        throw this.networkError(err);
+      }
+
+      try {
+        body = await res.json();
+      } catch (err) {
+        if (controller.signal.aborted) throw this.networkError(err);
+        body = undefined;
+      }
+    } finally {
+      clearTimeout(timer);
     }
 
     if (res.status === 200) {
@@ -118,6 +124,9 @@ export class MessengerClient {
   }
 
   private classify(status: number, body: unknown): MessengerError {
+    if (status >= 500) {
+      return new MessengerError("retryable", `unknown: HTTP ${status}`);
+    }
     const error = (body as { error?: unknown } | undefined)?.error;
     if (error && typeof error === "object") {
       const e = error as { message?: unknown; code?: unknown; error_subcode?: unknown };
