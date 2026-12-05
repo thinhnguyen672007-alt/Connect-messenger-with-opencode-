@@ -10,8 +10,12 @@ const HOUR = 60 * 60 * 1000;
 const dir = mkdtempSync(join(tmpdir(), "store-test-"));
 const dbPath = join(dir, "test.db");
 
-function message(mid: string, text = "hello"): MessengerMessage {
-  return { senderId: "s1", pageId: "p1", mid, text, timestamp: 1000 };
+function message(
+  mid: string,
+  text = "hello",
+  overrides: Partial<MessengerMessage> = {},
+): MessengerMessage {
+  return { senderId: "s1", pageId: "p1", mid, text, timestamp: 1000, ...overrides };
 }
 
 let now = 0;
@@ -86,6 +90,119 @@ try {
     .get("m1") as { count: number };
   assert.equal(fresh.count, 1, "expired mid gets a fresh messages row");
   assert.equal(reopened.size, 2, "only live processed events remain");
+
+  const seedBase = now;
+  const seedOutbox = (
+    mid: string,
+    senderId: string,
+    timestamp: number,
+    offset: number,
+  ): number => {
+    now = seedBase + offset;
+    assert.equal(
+      reopened.accept(message(mid, "hello", { senderId, timestamp })),
+      true,
+      `accept ${mid}`,
+    );
+    reopened.completeWithReply(mid, senderId, `reply ${mid}`);
+    const row = db
+      .prepare("SELECT id FROM outbox WHERE mid = ?")
+      .get(mid) as { id: number };
+    return row.id;
+  };
+
+  const sentId = seedOutbox("o1", "user-a", 111, 1);
+  const retryId = seedOutbox("o2", "user-b", 222, 2);
+  const capId = seedOutbox("o3", "user-c", 333, 3);
+  const terminalId = seedOutbox("o4", "user-d", 444, 4);
+
+  const pending = reopened.listPendingOutbox(10);
+  assert.deepEqual(
+    pending.map((row) => row.mid),
+    ["o1", "o2", "o3", "o4"],
+    "pending outbox is oldest first",
+  );
+  assert.deepEqual(
+    pending.map((row) => row.sourceTimestamp),
+    [111, 222, 333, 444],
+    "source timestamp is joined from messages",
+  );
+  assert.deepEqual(
+    pending.map((row) => row.recipientId),
+    ["user-a", "user-b", "user-c", "user-d"],
+    "recipient matches the message sender",
+  );
+  for (const row of pending) {
+    const sender = db
+      .prepare("SELECT sender_id FROM messages WHERE mid = ?")
+      .get(row.mid) as { sender_id: string };
+    assert.equal(row.recipientId, sender.sender_id, `recipient joins for ${row.mid}`);
+  }
+
+  const sentAt = now;
+  reopened.markOutboxSent(sentId);
+  const sentRow = db
+    .prepare("SELECT status, sent_at FROM outbox WHERE id = ?")
+    .get(sentId) as { status: string; sent_at: number | null };
+  assert.equal(sentRow.status, "sent", "markOutboxSent marks the row sent");
+  assert.equal(sentRow.sent_at, sentAt, "markOutboxSent stamps sent_at");
+  assert.deepEqual(
+    reopened.listPendingOutbox(10).map((row) => row.id),
+    [retryId, capId, terminalId],
+    "sent row leaves the pending list",
+  );
+
+  const retry = reopened.recordOutboxFailure(retryId, "network: boom", {
+    terminal: false,
+    maxAttempts: 3,
+  });
+  assert.deepEqual(retry, { attempts: 1, status: "pending" });
+  const retryRow = db
+    .prepare("SELECT status, attempts, last_error FROM outbox WHERE id = ?")
+    .get(retryId) as { status: string; attempts: number; last_error: string };
+  assert.equal(retryRow.status, "pending", "retryable failure stays pending");
+  assert.equal(retryRow.attempts, 1, "retryable failure counts one attempt");
+  assert.equal(retryRow.last_error, "network: boom");
+
+  reopened.markOutboxExpired(retryId);
+  const expiredRow = db
+    .prepare("SELECT status, attempts, last_error FROM outbox WHERE id = ?")
+    .get(retryId) as { status: string; attempts: number; last_error: string };
+  assert.equal(expiredRow.status, "failed", "expired row is failed");
+  assert.equal(expiredRow.attempts, 1, "expiry leaves attempts unchanged");
+  assert.equal(expiredRow.last_error, "response_window_expired");
+
+  let capResult = { attempts: 0, status: "pending" };
+  for (let attempt = 1; attempt <= 3; attempt += 1) {
+    capResult = reopened.recordOutboxFailure(capId, "network: fail", {
+      terminal: false,
+      maxAttempts: 3,
+    });
+    assert.equal(capResult.attempts, attempt);
+    assert.equal(capResult.status, attempt < 3 ? "pending" : "failed");
+  }
+  const capRow = db
+    .prepare("SELECT status, attempts FROM outbox WHERE id = ?")
+    .get(capId) as { status: string; attempts: number };
+  assert.equal(capRow.status, "failed", "attempt cap fails the row");
+  assert.equal(capRow.attempts, 3, "attempt cap records every attempt");
+
+  const terminal = reopened.recordOutboxFailure(terminalId, "graph:551/0: bad", {
+    terminal: true,
+    maxAttempts: 3,
+  });
+  assert.deepEqual(terminal, { attempts: 1, status: "failed" });
+  const terminalRow = db
+    .prepare("SELECT status, attempts FROM outbox WHERE id = ?")
+    .get(terminalId) as { status: string; attempts: number };
+  assert.equal(terminalRow.status, "failed", "terminal failure is failed");
+  assert.equal(terminalRow.attempts, 1, "terminal failure stops at one attempt");
+
+  assert.deepEqual(
+    reopened.listPendingOutbox(10).map((row) => row.mid),
+    [],
+    "no seeded outbox rows stay pending",
+  );
 
   db.close();
   console.log("store ok");
