@@ -6,6 +6,8 @@ import { SqliteStore } from "./store.js";
 import { MessageQueue } from "./queue.js";
 import { Worker } from "./worker.js";
 import { OpenCodeClient } from "./opencode.js";
+import { MessengerClient } from "./messenger.js";
+import { OutboxSender } from "./sender.js";
 
 const HOST = "127.0.0.1";
 const PORT = 3000;
@@ -60,6 +62,30 @@ if (OPENCODE_URL) {
   })();
 } else {
   console.log("opencode: not configured, worker in stub mode.");
+}
+
+const PAGE_ACCESS_TOKEN = process.env.PAGE_ACCESS_TOKEN;
+if (!PAGE_ACCESS_TOKEN) {
+  console.log("messenger: not configured, outbox sender disabled");
+} else {
+  const messenger = new MessengerClient(
+    process.env.FB_GRAPH_URL ?? "https://graph.facebook.com/v21.0",
+    PAGE_ACCESS_TOKEN,
+    { timeoutMs: Number(process.env.FB_TIMEOUT_MS ?? 15000) },
+  );
+  const sender = new OutboxSender(store, messenger, {
+    pollMs: Number(process.env.OUTBOX_POLL_MS ?? 1000),
+    maxAttempts: Number(process.env.OUTBOX_MAX_ATTEMPTS ?? 3),
+    pageAccessToken: PAGE_ACCESS_TOKEN,
+    appSecret: APP_SECRET,
+  });
+  console.log("messenger sender enabled, pending outbox: " + store.countPendingOutbox());
+  sender.start();
+  const stopSender = () => {
+    void sender.stop().finally(() => process.exit(0));
+  };
+  process.on("SIGINT", stopSender);
+  process.on("SIGTERM", stopSender);
 }
 
 // chung một function sendjson
