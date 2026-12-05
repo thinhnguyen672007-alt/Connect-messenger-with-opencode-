@@ -43,7 +43,7 @@ export class OpenCodeClient {
     const res = await this.request(`/session/${sessionId}/message`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ parts: [{ type: "text", text }], agent: "plan" }),
+      body: JSON.stringify({ parts: [{ type: "text", text }], agent: "build" }),
     });
     if (res.status !== 200) throw new Error(`send message failed: HTTP ${res.status}`);
     const data = (await res.json()) as MessageResponse;
