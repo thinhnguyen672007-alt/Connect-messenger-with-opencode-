@@ -20,12 +20,13 @@ Step by step:
 4. OpenCode runs the task and returns the result.
 5. The server sends the result back to me through the Messenger Send API.
 
-Where it stands today: only the first hop is real. The server answers the Meta verification handshake on `GET /webhook`, serves `GET /health`, and the HMAC signature check is already written, ready to guard the POST handler. Parsing messages, dispatching to OpenCode and replying are still open in the Status list below.
+Where it stands today: the full round trip works. The webhook verifies and parses incoming messages, duplicates are filtered out in SQLite, an in-memory queue plus worker feeds each message to OpenCode (one session per message, `build` agent), and an outbox sender delivers the reply through the Send API. Two parts switch on only when configured: without `OPENCODE_URL` the worker runs in stub mode, and without `PAGE_ACCESS_TOKEN` replies stay `pending` in the outbox instead of being sent. The next step is moving the outbound send path to Redis + BullMQ (see Status).
 
 ## Endpoints
 
 - `GET /health` -> `{ "status": "ok" }`
 - `GET /webhook` -> Meta verify handshake (`hub.mode`, `hub.verify_token`, `hub.challenge`)
+- `POST /webhook` -> signature-verified event intake; ACKs 200 fast, or 503 when the queue is full so Meta redelivers
 
 ## Status
 
@@ -34,11 +35,15 @@ Where it stands today: only the first hop is real. The server answers the Meta v
 - [x] Raw body reader with a 1 MB cap (groundwork for signature checks)
 - [x] `POST /webhook` with HMAC-SHA256 signature verification (`APP_SECRET`)
 - [x] Parse incoming message events
-- [x] Dedupe by `mid` (in-memory store, fixed 24h TTL) — replayed deliveries are skipped, still ACK 200
+- [x] Dedupe by `mid` (SQLite PRIMARY KEY; started as an in-memory map with a 24h TTL) — replayed deliveries are skipped, still ACK 200
 - [x] In-memory queue + worker — webhook enqueues and ACKs fast, worker processes sequentially in the background (503 when the queue is full, so Meta redelivers)
 - [x] SQLite persistence — dedupe marks and messages survive restarts (single-transaction accept, durable via PRIMARY KEY)
 - [x] Dispatch to OpenCode over HTTP — per-message session with the `build` agent, reply stored in the outbox as `pending` in the same transaction that marks the message processed (enabled when `OPENCODE_URL` is set; otherwise the worker runs in stub mode)
 - [x] Reply to the user through the Messenger Send API — an outbox sender polls pending rows and delivers them (enabled when `PAGE_ACCESS_TOKEN` is set; long replies split at 1900 characters, errors classified retryable/permanent, a Graph 190 halts the sender without burning attempts)
+- [ ] Redis + BullMQ for the outbound send path — retry with backoff and a dead-letter queue, SQLite stays the source of truth
+- [ ] Observability and config hardening
+- [ ] Public URL and Meta app dashboard setup (go live)
+- [ ] Dockerize the whole stack
 
 ## Setup
 
@@ -53,12 +58,27 @@ npm run dev
 | Name | Required | Purpose |
 |---|---|---|
 | `VERIFY_TOKEN` | yes | Meta webhook verification token |
-| `APP_SECRET` | yes | Meta app secret; required at startup, request signature verification not wired yet |
-| `PORT` | no | Fixed at `3000` for now |
+| `APP_SECRET` | yes | Meta app secret; verifies the HMAC-SHA256 signature on `POST /webhook` |
+| `OPENCODE_URL` | no | OpenCode server URL; enables dispatch (without it the worker runs in stub mode) |
+| `OPENCODE_TIMEOUT_MS` | no | Timeout for OpenCode calls |
+| `PAGE_ACCESS_TOKEN` | no | Page token for the Send API; enables the outbox sender |
+| `FB_GRAPH_URL` | no | Graph API base URL override |
+| `FB_TIMEOUT_MS` | no | Timeout for Graph API calls |
+| `OUTBOX_POLL_MS` | no | How often the sender polls the outbox |
+| `OUTBOX_MAX_ATTEMPTS` | no | Max delivery attempts before a row is marked `failed` |
+| `DB_PATH` | no | SQLite database file location |
+| `WORKER_DELAY_MS` | no | Worker pacing between jobs |
+| `PORT` | no | Not read from env yet; the server listens on `3000` |
 
 ## Test
 
 ```bash
+npm test   # all suites: parser, db, store, queue, worker, opencode, messenger, sender
+```
+
+Smoke checks against a running server:
+
+```bash
 curl -s http://127.0.0.1:3000/health
-curl -s "http://127.0.0.1:3000/webhook?hub.mode=subscribe&hub.verify_token=<your-token>&hub.challenge=1234"
+curl -s "http://127.0.0.1:3000/webhook?hub.mode=subscribe&hub.verify_token=<redacted>"
 ```
