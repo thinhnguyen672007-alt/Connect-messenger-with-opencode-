@@ -86,3 +86,5 @@ curl -s "http://127.0.0.1:3000/webhook?hub.mode=subscribe&hub.verify_token=<reda
 ## Next phase
 
 Phase 7 moves the outbound send path to Redis + BullMQ: BullMQ carries only delivery, the inbound queue stays in memory, and SQLite remains the source of truth. Failed deliveries stay inspectable as a dead-letter state in SQLite instead of disappearing into the queue backend.
+
+Redis is not strictly required at this scale, a SQLite queue table could work. It is chosen on purpose to learn how real systems run background jobs, retries and dead letter queues.
