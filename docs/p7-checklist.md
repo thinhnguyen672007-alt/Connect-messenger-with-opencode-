@@ -28,3 +28,7 @@ queue table would be enough at this scale.
 ## Docs
 - [ ] README: P7 status, Redis env vars, how to run Redis locally
 - [ ] CHANGELOG: P7 entry
+
+## First hands-on step
+Run Redis locally and confirm it answers PONG before any queue code.
+The install and first run are done by hand, not automated.
