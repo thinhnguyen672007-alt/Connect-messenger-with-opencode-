@@ -1,0 +1,15 @@
+[10:24:02] graph start: state={'step_index': 0, 'done': [], 'failed': ''}
+[10:24:02] STEP task1-db: dispatching to OpenCode
+[10:25:06] STEP task1-db: verify OK, commits made this step: 2 (expected ~2)
+[10:25:06] STEP task2-store: dispatching to OpenCode
+[10:26:13] STEP task2-store: verify OK, commits made this step: 2 (expected ~2)
+[10:26:13] STEP task3-server: dispatching to OpenCode
+[10:28:25] STEP task3-server: verify FAILED, sending error back to OpenCode
+[10:31:00] STEP task3-server: verify OK, commits made this step: 1 (expected ~1)
+[10:31:00] STEP task4-worker: dispatching to OpenCode
+[10:33:24] STEP task4-worker: verify OK, commits made this step: 2 (expected ~2)
+[10:33:24] STEP task5-testcmd: dispatching to OpenCode
+[10:33:44] STEP task5-testcmd: verify OK, commits made this step: 1 (expected ~1)
+[10:33:44] STEP task6-restart: dispatching to OpenCode
+[10:38:24] STEP task6-restart: verify OK, commits made this step: 1 (expected ~1)
+[10:38:24] GRAPH DONE: ['task1-db', 'task2-store', 'task3-server', 'task4-worker', 'task5-testcmd', 'task6-restart']

@@ -1,0 +1,79 @@
+[0m
+> build · big-pickle
+[0m
+[0m→ [0mRead src/opencode.ts
+[0m
+[0m← [0mEdit src/opencode.ts
+Index: /home/nguyenvuducthinh/Documents/Messenger to Opencode/src/opencode.ts
+===================================================================
+--- /home/nguyenvuducthinh/Documents/Messenger to Opencode/src/opencode.ts
++++ /home/nguyenvuducthinh/Documents/Messenger to Opencode/src/opencode.ts
+@@ -42,9 +42,9 @@
+ ): Promise<{ text: string; finish: string; tokens: number }> {
+   const res = await this.request(`/session/${sessionId}/message`, {
+     method: "POST",
+     headers: { "content-type": "application/json" },
+-    body: JSON.stringify({ parts: [{ type: "text", text }], agent: "plan" }),
++    body: JSON.stringify({ parts: [{ type: "text", text }], agent: "build" }),
+   });
+   if (res.status !== 200) throw new Error(`send message failed: HTTP ${res.status}`);
+   const data = (await res.json()) as MessageResponse;
+   const info = data.info ?? {};
+
+[0m
+[0m$ [0mnpx tsx scripts/opencode-check.ts
+(node:15915) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node-22 --trace-warnings ...` to show where the warning was created)
+opencode check ok
+[0m
+[0m$ [0mnpm test
+> messenger-to-opencode@1.0.0 test
+> tsx src/meta/parser.test.ts && tsx src/db.test.ts && tsx src/store.test.ts && tsx src/queue.test.ts && tsx src/worker.test.ts && tsx src/opencode.test.ts
+
+parser ok
+db ok
+(node:15932) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node-22 --trace-warnings ...` to show where the warning was created)
+store ok
+(node:16011) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node-22 --trace-warnings ...` to show where the warning was created)
+queue ok
+(node:16142) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node-22 --trace-warnings ...` to show where the warning was created)
+worker ok
+worker replies ok
+opencode ok
+[0m
+[0m$ [0mgit status --short && git diff --stat && git log --oneline -5
+M src/opencode.ts
+?? .cc-review-phase3.log
+?? .cc-review-phase4.log
+?? .cc-review-phase5.log
+?? .commandcode/
+?? .fix-p5.log
+?? .phase3-graph-state.json
+?? .phase3-graph.log
+?? .phase4-graph-state.json
+?? .phase4-graph.log
+?? .phase5-graph-state.json
+?? .phase5-graph.log
+?? .plan-phase3.md
+?? .plan-phase4.md
+?? .plan-phase5.md
+?? .switch-build.log
+?? messenger_phase3_graph.py
+?? messenger_phase4_graph.py
+?? messenger_phase5_graph.py
+ src/opencode.ts | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+c3fa641 docs: restore status lines clobbered by stale-clone edit
+794dbad docs: update status — OpenCode dispatch done
+c1a689e fix(worker): skip redundant markProcessed after atomic completion
+dfdc115 fix(server): only enable OpenCode client when OPENCODE_URL is set
+8a8fd4e test(checkpoint): end-to-end reply lands in outbox via fake OpenCode
+[0m
+[0m$ [0mgit add src/opencode.ts && git commit -m "feat(opencode): switch reply agent from plan to build"
+[main 3ecd128] feat(opencode): switch reply agent from plan to build
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+[0m
+Done. `agent: "plan"` → `"build"` at src/opencode.ts:46. Both checks pass. Committed `3ecd128`.

@@ -1,0 +1,30 @@
+I performed a full static review of the Phase 5 code (shell/write are blocked in this session — `shell_command`/`write_file` returned permission errors — so I read every relevant source/test/checkpoint file directly). `src/*` matches HEAD (session status shows only untracked phase artifacts), so what I reviewed is the committed Phase 5 code.
+
+## What checks out (per the requested areas)
+
+- **Reply extraction** — `sendMessage` filters `part.type === "text"` only (`src/opencode.ts:55-59`), and the happy-path test asserts `replyText === "Hello world"` while the payload also contains a `reasoning` part with `"secret thoughts"` — so reasoning text provably cannot reach the outbox. ✓
+- **Finish gate** — `info.error` → throw, `info.finish !== "stop"` → throw, empty extracted text → throw. All three covered by tests. ✓
+- **Atomic completion** — `completeWithReply` inserts the outbox row and sets `processed_at` in one `BEGIN/COMMIT` with `ROLLBACK` on error (`src/store.ts:64-83`). ✓
+- **Failure leaves no trace** — a throw inside `processMessage` (client mode) means `completeWithReply` never ran; the pump's `markProcessed` is *after* the awaited call, so it's skipped on throw. Worker tests confirm `processed_at` stays NULL and no outbox row on 500. No path inserts a reply without marking, or marks without a durable reply, in the normal flow. ✓
+- **Race conditions** — accept (sync) persists before enqueue; worker dequeues after. The pump's `while` re-reads `queue.size` each iteration and the exit→`pumping=false` region is await-free, so there's no lost-wakeup race with `kick()`. Both `accept` and `completeWithReply` are fully synchronous, so they can't interleave mid-transaction on the shared connection. ✓
+- **Session lifecycle / timeout** — per-message `createSession` → `sendMessage` → `deleteSession` in `finally` (errors swallowed). Abort timer cancels a no-response hang; the "hanging message" test exercises it. ✓
+- **Wiring** — client only constructed when `OPENCODE_URL` set (stub mode otherwise), startup probe is fire-and-forget and never gates startup. ✓
+
+## Minor issues (not fixed — no code change made)
+
+1. **Redundant `processed_at` write.** `pump()` always calls `store.markProcessed(job.mid)` after a successful `processMessage`, but in client mode `processMessage` already stamped it atomically via `completeWithReply`. Result: `processed_at` is written twice, the second stamp is *outside* the outbox transaction (so `processed_at` can differ from `outbox.created_at`), and if that second UPDATE ever errored it would log a spurious `worker failed` even though the reply is already durable. Harmless but should be guarded (skip when `client` handled completion). This is explicitly accepted by the plan's Task 4 wording, so it's a nit.
+2. **Timeout covers headers only.** `request()` clears the abort timer as soon as `fetch` resolves; the subsequent `res.json()` body read is unbounded (backstopped only by undici's ~300s default). A server that sends headers then stalls the body would exceed the intended 60s cap and stall the single worker. Low probability for a synchronous JSON endpoint, but a gap in "60s abort" rigor.
+3. **`completeWithReply` doesn't verify the UPDATE hit a row.** If the message row were ever absent (pruned in the accept→complete window), it would commit an outbox row with no `processed_at`. The row always exists in practice; a `changes === 1` guard would make the invariant explicit.
+4. **Reachability probe ignores status.** It logs `reachable: yes` on any HTTP status (doesn't check `res.ok`), so a 404/500 counts as reachable. Fine for a visibility-only probe, but imprecise.
+5. **Unvalidated numeric envs.** `Number(OPENCODE_TIMEOUT_MS ?? 60000)` / `WORKER_DELAY_MS` can become `NaN`/`0` → instant aborts. Pre-existing pattern.
+
+## Test gaps
+
+- No case for `info.error` present while `finish === "stop"` (only `finish:"error"` and HTTP 500 are exercised).
+- No `createSession` failure (non-200 / missing `id`) or createSession-timeout test.
+- No explicit test that a failing `DELETE /session` is swallowed (best-effort path).
+- Store test doesn't cover rollback leaving `processed_at` NULL for a *fresh* mid when the outbox `INSERT` hits UNIQUE (it re-checks an already-processed mid).
+
+I couldn't execute `npm test` or the four checkpoints because the sandbox is read-only for this session; the above is a static verdict, and I found no BLOCKING correctness, race, transaction, or extraction bug warranting a `fix:` commit.
+
+VERDICT: PASS

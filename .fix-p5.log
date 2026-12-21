@@ -1,0 +1,605 @@
+[0m
+> build · big-pickle
+[0m
+[0m$ [0mcat src/worker.ts
+import { setTimeout as sleep } from "node:timers/promises";
+import type { MessageQueue, QueuedMessage } from "./queue.js";
+import type { SqliteStore } from "./store.js";
+import type { OpenCodeClient } from "./opencode.js";
+
+export type WorkerOptions = {
+  delayMs?: number;
+  log?: (message: string) => void;
+  process?: (job: QueuedMessage) => void | Promise<void>;
+  store?: SqliteStore;
+  client?: OpenCodeClient;
+};
+
+export class Worker {
+  private readonly queue: MessageQueue;
+  private readonly delayMs: number;
+  private readonly log: (message: string) => void;
+  private readonly process?: (job: QueuedMessage) => void | Promise<void>;
+  private readonly store?: SqliteStore;
+  private readonly client?: OpenCodeClient;
+
+  private running = false;
+  private pumping = false;
+  private inFlight = false;
+  private drainWaiters: Array<() => void> = [];
+
+  constructor(
+    queue: MessageQueue,
+    { delayMs = 0, log = console.log, process, store, client }: WorkerOptions = {},
+  ) {
+    this.queue = queue;
+    this.delayMs = delayMs;
+    this.log = log;
+    this.process = process;
+    this.store = store;
+    this.client = client;
+  }
+
+  async processMessage(job: QueuedMessage): Promise<void> {
+    if (this.process) {
+      await this.process(job);
+      return;
+    }
+    if (this.client) {
+      const reply = await this.client.generateReply(job.text);
+      this.store!.completeWithReply(job.mid, job.senderId, reply.replyText);
+      this.log(`worker processed: ${job.mid}`);
+      this.log(
+        `opencode reply: ${JSON.stringify({
+          mid: job.mid,
+          sessionId: reply.sessionId,
+          finish: reply.finish,
+          tokens: reply.tokens,
+          latencyMs: reply.latencyMs,
+        })}`,
+      );
+      return;
+    }
+    await sleep(this.delayMs);
+    this.log(`worker processed: ${job.mid}`);
+  }
+
+  start(): void {
+    this.running = true;
+    this.kick();
+  }
+
+  stop(): void {
+    this.running = false;
+  }
+
+  kick(): void {
+    if (!this.running || this.pumping) return;
+    this.pumping = true;
+    void this.pump();
+  }
+
+  drain(): Promise<void> {
+    if (this.queue.size === 0 && !this.inFlight) return Promise.resolve();
+    return new Promise((resolve) => this.drainWaiters.push(resolve));
+  }
+
+  private async pump(): Promise<void> {
+    while (this.running && this.queue.size > 0) {
+      const job = this.queue.dequeue();
+      if (!job) break;
+      this.inFlight = true;
+      try {
+        await this.processMessage(job);
+        this.store?.markProcessed(job.mid);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        this.log(`worker failed: ${job.mid} ${message}`);
+      } finally {
+        this.inFlight = false;
+      }
+    }
+    this.pumping = false;
+    if (this.queue.size === 0 && !this.inFlight) {
+      const waiters = this.drainWaiters;
+      this.drainWaiters = [];
+      for (const resolve of waiters) resolve();
+    }
+  }
+}
+[0m
+[0m$ [0mcat src/worker.test.ts
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { createServer } from "node:http";
+import type { ServerResponse } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { openDb } from "./db.js";
+import { OpenCodeClient } from "./opencode.js";
+import { MessageQueue } from "./queue.js";
+import type { QueuedMessage } from "./queue.js";
+import { SqliteStore } from "./store.js";
+import { Worker } from "./worker.js";
+
+function msg(mid: string): QueuedMessage {
+  return { senderId: "s1", pageId: "p1", mid, text: mid, timestamp: 0, receivedAt: 0 };
+}
+
+const logs: string[] = [];
+const queue = new MessageQueue();
+const worker = new Worker(queue, { delayMs: 20, log: (line) => logs.push(line) });
+
+queue.enqueue(msg("m1"));
+queue.enqueue(msg("m2"));
+queue.enqueue(msg("m3"));
+
+worker.start();
+await worker.drain();
+
+assert.deepEqual(logs, [
+  "worker processed: m1",
+  "worker processed: m2",
+  "worker processed: m3",
+]);
+assert.equal(queue.size, 0, "queue is drained");
+
+const events: string[] = [];
+const errors: string[] = [];
+const failingQueue = new MessageQueue();
+const failing = new Worker(failingQueue, {
+  log: (line) => {
+    if (line.startsWith("worker failed:")) errors.push(line);
+  },
+  process: async (job) => {
+    if (job.mid === "bad") throw new Error("boom");
+    events.push(job.mid);
+  },
+});
+
+failingQueue.enqueue(msg("bad"));
+failingQueue.enqueue(msg("m2"));
+
+failing.start();
+await failing.drain();
+
+assert.equal(errors.length, 1, "thrown job is logged once");
+assert.ok(errors[0].includes("worker failed: bad boom"), "failure log names the mid and error");
+assert.deepEqual(events, ["m2"], "job after the failure still processes");
+assert.equal(failingQueue.size, 0, "queue drained after failure");
+
+const dir = mkdtempSync(join(tmpdir(), "worker-test-"));
+const db = openDb(join(dir, "test.db"));
+const store = new SqliteStore(db);
+
+try {
+  const successQueue = new MessageQueue();
+  store.accept(msg("good"));
+  successQueue.enqueue(msg("good"));
+  const successWorker = new Worker(successQueue, {
+    log: () => {},
+    process: async () => {},
+    store,
+  });
+  successWorker.start();
+  await successWorker.drain();
+
+  const good = db
+    .prepare("SELECT processed_at FROM messages WHERE mid = ?")
+    .get("good") as { processed_at: number | null };
+  assert.notEqual(good.processed_at, null, "successful job records processed_at");
+
+  const failureQueue = new MessageQueue();
+  store.accept(msg("bad"));
+  store.accept(msg("after"));
+  failureQueue.enqueue(msg("bad"));
+  failureQueue.enqueue(msg("after"));
+  const failureWorker = new Worker(failureQueue, {
+    log: () => {},
+    process: async (job) => {
+      if (job.mid === "bad") throw new Error("boom");
+    },
+    store,
+  });
+  failureWorker.start();
+  await failureWorker.drain();
+
+  const bad = db
+    .prepare("SELECT processed_at FROM messages WHERE mid = ?")
+    .get("bad") as { processed_at: number | null };
+  const after = db
+    .prepare("SELECT processed_at FROM messages WHERE mid = ?")
+    .get("after") as { processed_at: number | null };
+  assert.equal(bad.processed_at, null, "failed job leaves processed_at null");
+  assert.notEqual(after.processed_at, null, "following job still completes");
+
+  console.log("worker ok");
+} finally {
+  db.close();
+  rmSync(dir, { recursive: true, force: true });
+}
+
+function sendJson(res: ServerResponse, status: number, body: unknown): void {
+  res.writeHead(status, { "content-type": "application/json" });
+  res.end(JSON.stringify(body));
+}
+
+type MessageScript = (res: ServerResponse, text: string) => void;
+
+const deletions: string[] = [];
+let sessionCounter = 0;
+let messageScript: MessageScript = () => {};
+
+const fake = createServer((req, res) => {
+  let body = "";
+  req.on("data", (chunk) => {
+    body += chunk;
+  });
+  req.on("end", () => {
+    const url = req.url ?? "";
+    if (req.method === "POST" && url === "/session") {
+      sendJson(res, 200, { id: `ses_${++sessionCounter}` });
+      return;
+    }
+    const messageMatch = url.match(/^\/session\/([^/]+)\/message$/);
+    if (req.method === "POST" && messageMatch) {
+      const parsed = JSON.parse(body) as { parts?: Array<{ text?: string }> };
+      messageScript(res, parsed.parts?.[0]?.text ?? "");
+      return;
+    }
+    const sessionMatch = url.match(/^\/session\/([^/]+)$/);
+    if (req.method === "DELETE" && sessionMatch) {
+      deletions.push(sessionMatch[1]);
+      sendJson(res, 200, {});
+      return;
+    }
+    sendJson(res, 404, { error: "not found" });
+  });
+});
+
+await new Promise<void>((resolve) => fake.listen(0, "127.0.0.1", resolve));
+const fakeAddress = fake.address();
+if (fakeAddress === null || typeof fakeAddress === "string") throw new Error("no port");
+const client = new OpenCodeClient(`http://127.0.0.1:${fakeAddress.port}`);
+
+const happyScript: MessageScript = (res) => {
+  sendJson(res, 200, {
+    info: { finish: "stop", tokens: { total: 42 } },
+    parts: [
+      { type: "step-start" },
+      { type: "reasoning", text: "secret thoughts" },
+      { type: "text", text: "fake reply" },
+      { type: "step-finish" },
+    ],
+  });
+};
+
+try {
+  const successDir = mkdtempSync(join(tmpdir(), "worker-reply-success-"));
+  const successDb = openDb(join(successDir, "test.db"));
+  const successStore = new SqliteStore(successDb);
+  try {
+    messageScript = happyScript;
+    const successQueue = new MessageQueue();
+    successStore.accept(msg("good"));
+    successQueue.enqueue(msg("good"));
+    const successWorker = new Worker(successQueue, {
+      log: () => {},
+      client,
+      store: successStore,
+    });
+    successWorker.start();
+    await successWorker.drain();
+
+    const rows = successDb
+      .prepare("SELECT mid, recipient_id, reply_text, status FROM outbox")
+      .all() as Array<{
+      mid: string;
+      recipient_id: string;
+      reply_text: string;
+      status: string;
+    }>;
+    assert.equal(rows.length, 1, "success writes exactly one outbox row");
+    assert.equal(rows[0].mid, "good", "outbox row names the message");
+    assert.equal(rows[0].recipient_id, "s1", "outbox row records recipient");
+    assert.equal(rows[0].reply_text, "fake reply", "outbox row holds fake reply text");
+    assert.equal(rows[0].status, "pending", "outbox row starts pending");
+
+    const good = successDb
+      .prepare("SELECT processed_at FROM messages WHERE mid = ?")
+      .get("good") as { processed_at: number | null };
+    assert.notEqual(good.processed_at, null, "success sets processed_at");
+    assert.equal(deletions.length, 1, "success deletes the session once");
+  } finally {
+    successDb.close();
+    rmSync(successDir, { recursive: true, force: true });
+  }
+
+  const failureDir = mkdtempSync(join(tmpdir(), "worker-reply-failure-"));
+  const failureDb = openDb(join(failureDir, "test.db"));
+  const failureStore = new SqliteStore(failureDb);
+  try {
+    messageScript = (res, text) => {
+      if (text === "bad") {
+        res.writeHead(500);
+        res.end();
+        return;
+      }
+      happyScript(res, text);
+    };
+    const failureQueue = new MessageQueue();
+    failureStore.accept(msg("bad"));
+    failureStore.accept(msg("after"));
+    failureQueue.enqueue(msg("bad"));
+    failureQueue.enqueue(msg("after"));
+    const failureWorker = new Worker(failureQueue, {
+      log: () => {},
+      client,
+      store: failureStore,
+    });
+    failureWorker.start();
+    await failureWorker.drain();
+
+    const bad = failureDb
+      .prepare("SELECT processed_at FROM messages WHERE mid = ?")
+      .get("bad") as { processed_at: number | null };
+    const after = failureDb
+      .prepare("SELECT processed_at FROM messages WHERE mid = ?")
+      .get("after") as { processed_at: number | null };
+    assert.equal(bad.processed_at, null, "failed job leaves processed_at null");
+    assert.notEqual(after.processed_at, null, "following job still completes");
+
+    const rows = failureDb.prepare("SELECT mid FROM outbox").all() as Array<{ mid: string }>;
+    assert.equal(rows.length, 1, "failed job writes no outbox row");
+    assert.equal(rows[0].mid, "after", "only the successful job lands in outbox");
+  } finally {
+    failureDb.close();
+    rmSync(failureDir, { recursive: true, force: true });
+  }
+
+  console.log("worker replies ok");
+} finally {
+  fake.closeAllConnections();
+  await new Promise<void>((resolve) => fake.close(() => resolve()));
+}
+[0m
+[0m$ [0mgrep -n "completeWithReply\|markProcessed" src/store.ts
+60:  markProcessed(mid: string): void {
+64:  completeWithReply(mid: string, recipientId: string, replyText: string): void {
+[0m
+[0m$ [0msed -n '50,90p' src/store.ts
+throw err;
+    }
+  }
+
+  pruneExpired(): void {
+    const cutoff = this.now() - TTL_MS;
+    this.db.prepare("DELETE FROM processed_events WHERE received_at < ?").run(cutoff);
+    this.db.prepare("DELETE FROM messages WHERE received_at < ?").run(cutoff);
+  }
+
+  markProcessed(mid: string): void {
+    this.db.prepare("UPDATE messages SET processed_at = ? WHERE mid = ?").run(this.now(), mid);
+  }
+
+  completeWithReply(mid: string, recipientId: string, replyText: string): void {
+    const timestamp = this.now();
+    this.db.exec("BEGIN");
+    try {
+      this.db
+        .prepare(
+          `INSERT INTO outbox
+            (mid, recipient_id, reply_text, status, attempts, created_at, updated_at)
+           VALUES (?, ?, ?, 'pending', 0, ?, ?)`,
+        )
+        .run(mid, recipientId, replyText, timestamp, timestamp);
+      this.db
+        .prepare("UPDATE messages SET processed_at = ? WHERE mid = ?")
+        .run(timestamp, mid);
+      this.db.exec("COMMIT");
+    } catch (err) {
+      this.db.exec("ROLLBACK");
+      throw err;
+    }
+  }
+
+  countUnprocessed(): number {
+    const row = this.db
+      .prepare("SELECT COUNT(*) AS count FROM messages WHERE processed_at IS NULL")
+      .get() as { count: number };
+    return row.count;
+  }
+[0m
+[0m← [0mEdit src/worker.ts
+Index: /home/nguyenvuducthinh/Documents/Messenger to Opencode/src/worker.ts
+===================================================================
+--- /home/nguyenvuducthinh/Documents/Messenger to Opencode/src/worker.ts
++++ /home/nguyenvuducthinh/Documents/Messenger to Opencode/src/worker.ts
+@@ -35,12 +35,12 @@
+   this.store = store;
+   this.client = client;
+ }
+ 
+-async processMessage(job: QueuedMessage): Promise<void> {
++async processMessage(job: QueuedMessage): Promise<boolean> {
+   if (this.process) {
+     await this.process(job);
+-    return;
++    return false;
+   }
+   if (this.client) {
+     const reply = await this.client.generateReply(job.text);
+     this.store!.completeWithReply(job.mid, job.senderId, reply.replyText);
+@@ -53,12 +53,13 @@
+         tokens: reply.tokens,
+         latencyMs: reply.latencyMs,
+       })}`,
+     );
+-    return;
++    return true;
+   }
+   await sleep(this.delayMs);
+   this.log(`worker processed: ${job.mid}`);
++  return false;
+ }
+ 
+ start(): void {
+   this.running = true;
+
+[0m
+[0m← [0mEdit src/worker.ts
+Index: /home/nguyenvuducthinh/Documents/Messenger to Opencode/src/worker.ts
+===================================================================
+--- /home/nguyenvuducthinh/Documents/Messenger to Opencode/src/worker.ts
++++ /home/nguyenvuducthinh/Documents/Messenger to Opencode/src/worker.ts
+@@ -86,10 +86,10 @@
+ const job = this.queue.dequeue();
+ if (!job) break;
+ this.inFlight = true;
+ try {
+-  await this.processMessage(job);
+-  this.store?.markProcessed(job.mid);
++  const completed = await this.processMessage(job);
++  if (!completed) this.store?.markProcessed(job.mid);
+ } catch (err) {
+   const message = err instanceof Error ? err.message : String(err);
+   this.log(`worker failed: ${job.mid} ${message}`);
+ } finally {
+
+[0m
+[0m$ [0mcat package.json
+{
+  "name": "messenger-to-opencode",
+  "version": "1.0.0",
+  "description": "Dự án học Backend Engineering bằng Node.js và TypeScript: nhận yêu cầu qua Messenger, giao việc cho OpenCode, rồi gửi kết quả về người dùng.",
+  "main": "dist/server.js",
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch --env-file=.env src/server.ts",
+    "test": "tsx src/meta/parser.test.ts && tsx src/db.test.ts && tsx src/store.test.ts && tsx src/queue.test.ts && tsx src/worker.test.ts && tsx src/opencode.test.ts",
+    "build": "tsc",
+    "start": "node --env-file=.env dist/server.js"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/thinhnguyen672007-alt/Connect-messenger-with-opencode-.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "bugs": {
+    "url": "https://github.com/thinhnguyen672007-alt/Connect-messenger-with-opencode-/issues"
+  },
+  "homepage": "https://github.com/thinhnguyen672007-alt/Connect-messenger-with-opencode-#readme",
+  "devDependencies": {
+    "@types/node": "^26.6.6",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2"
+  }
+}
+[0m
+[0m$ [0mls scripts
+fake-opencode.ts
+opencode-check.ts
+queue-check.ts
+replay-check.ts
+restart-check.ts
+[0m
+[0m$ [0mnpm test 2>&1 | tail -30
+> messenger-to-opencode@1.0.0 test
+> tsx src/meta/parser.test.ts && tsx src/db.test.ts && tsx src/store.test.ts && tsx src/queue.test.ts && tsx src/worker.test.ts && tsx src/opencode.test.ts
+
+parser ok
+db ok
+(node:544324) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node-22 --trace-warnings ...` to show where the warning was created)
+store ok
+(node:544343) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node-22 --trace-warnings ...` to show where the warning was created)
+queue ok
+(node:544379) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node-22 --trace-warnings ...` to show where the warning was created)
+worker ok
+worker replies ok
+opencode ok
+[0m
+[0m$ [0mnpx tsx scripts/replay-check.ts 2>&1 | tail -10; echo "---QUEUE---"; npx tsx scripts/queue-check.ts 2>&1 | tail -10; echo "---RESTART---"; npx tsx scripts/restart-check.ts 2>&1 | tail -10; echo "---OPENCODE---"; npx tsx scripts/opencode-check.ts 2>&1 | tail -10
+replay check ok
+---QUEUE---
+queue check ok
+---RESTART---
+(node:544611) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node-22 --trace-warnings ...` to show where the warning was created)
+restart check ok
+---OPENCODE---
+(node:544715) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node-22 --trace-warnings ...` to show where the warning was created)
+opencode check ok
+[0m
+[0m$ [0mgit status --short && git diff
+M src/worker.ts
+?? .cc-review-phase3.log
+?? .cc-review-phase4.log
+?? .cc-review-phase5.log
+?? .commandcode/
+?? .fix-p5.log
+?? .phase3-graph-state.json
+?? .phase3-graph.log
+?? .phase4-graph-state.json
+?? .phase4-graph.log
+?? .phase5-graph-state.json
+?? .phase5-graph.log
+?? .plan-phase3.md
+?? .plan-phase4.md
+?? .plan-phase5.md
+?? messenger_phase3_graph.py
+?? messenger_phase4_graph.py
+?? messenger_phase5_graph.py
+diff --git a/src/worker.ts b/src/worker.ts
+index 8dfe253..fefde06 100644
+--- a/src/worker.ts
++++ b/src/worker.ts
+@@ -36,10 +36,10 @@ export class Worker {
+     this.client = client;
+   }
+ 
+-  async processMessage(job: QueuedMessage): Promise<void> {
++  async processMessage(job: QueuedMessage): Promise<boolean> {
+     if (this.process) {
+       await this.process(job);
+-      return;
++      return false;
+     }
+     if (this.client) {
+       const reply = await this.client.generateReply(job.text);
+@@ -54,10 +54,11 @@ export class Worker {
+           latencyMs: reply.latencyMs,
+         })}`,
+       );
+-      return;
++      return true;
+     }
+     await sleep(this.delayMs);
+     this.log(`worker processed: ${job.mid}`);
++    return false;
+   }
+ 
+   start(): void {
+@@ -86,8 +87,8 @@ export class Worker {
+       if (!job) break;
+       this.inFlight = true;
+       try {
+-        await this.processMessage(job);
+-        this.store?.markProcessed(job.mid);
++        const completed = await this.processMessage(job);
++        if (!completed) this.store?.markProcessed(job.mid);
+       } catch (err) {
+         const message = err instanceof Error ? err.message : String(err);
+         this.log(`worker failed: ${job.mid} ${message}`);
+[0m
+[0m$ [0mgit add src/worker.ts && git commit -m "fix(worker): skip redundant markProcessed after atomic completion" && git log --oneline -1
+[main c1a689e] fix(worker): skip redundant markProcessed after atomic completion
+ 1 file changed, 6 insertions(+), 5 deletions(-)
+c1a689e fix(worker): skip redundant markProcessed after atomic completion
+[0m
+Done. `processMessage` returns `true` only client path; stub and `process` override return `false`. `pump()` calls `markProcessed` only on `false`. Logs unchanged. Tests + all four checkpoints pass. Committed `c1a689e`.

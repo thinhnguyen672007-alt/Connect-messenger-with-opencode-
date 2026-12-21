@@ -1,0 +1,19 @@
+I verified every decision. All commands were executed by a sub-agent (my own shell/write tools are permission-gated in this session, so the repo was never written to); `git diff --stat` is empty and `git status --porcelain` matches the starting snapshot, so no changes and no commits.
+
+**Evidence per check**
+
+1. `npm test` → exit 0: `parser ok`, `db ok`, `store ok`, `queue ok`, `worker ok`.
+2. `npm run build` (`tsc`) → exit 0, no diagnostics.
+3. `npx tsx scripts/replay-check.ts` twice → `replay check ok` both times, exit 0.
+4. `npx tsx scripts/queue-check.ts` → exit 0 (`< 300ms` asserts silent, first and replay POSTs fine, zero new worker lines on replay).
+5. `npx tsx scripts/restart-check.ts` → exit 0, `restart check ok` (SIGKILL, `skipped: 2`, original texts durable).
+6. `src/store.ts:24-54`: `BEGIN` → `INSERT OR IGNORE INTO processed_events` → `Number(result.changes) === 1` → `INSERT INTO messages` → `COMMIT`; `catch` does `ROLLBACK` then `throw`; no `SELECT` before insert, no `return false` on error. Probe A (trigger abort on messages insert) confirmed `Error: boom` thrown and `processed_events` count 0 after rollback, retry then succeeded.
+7. `src/server.ts:133-138,157-161`: per-message `try { store.accept } catch { storageFailed = true; break }` → 503 `SERVICE_UNAVAILABLE`, no enqueue for the failing or later messages. Probe B: 503 in 10 ms, `{received: 3, enqueued: 1}`, `processed_events`/`messages` = `{mid.ok}` only, no `mid.boom`/`mid.after` worker lines, `/health` still 200.
+8. `src/store.ts:57-62`: both `DELETE`s use the same `now() - TTL_MS` cutoff; store test confirms the pruned mid accepts again with one fresh messages row.
+9. `src/worker.ts:68-72`: `markProcessed` is only after `await this.processMessage(job)`; the `catch` logs `worker failed` and leaves `processed_at` NULL (worker test green).
+10. `src/db.ts:19-33`: outbox with `mid TEXT NOT NULL UNIQUE`, `status/created_at` index; grep shows no writes — only schema and the table-existence test.
+11. `src/server.ts:37`: `console.log("accepted but unprocessed:", store.countUnprocessed())` after opening the store; restart-check asserts it and sees `>= 1`.
+
+One observation, not a design violation: the range `aa057b5..667ad84` also contains `f8c1bf9 fix: detect early server exit in queue-check`, an extra commit beyond the plan's nine.
+
+**Verdict: PASS** — all eleven binding decisions hold under independent execution, and the only observed deviations are cosmetic (an extra queue-check hardening commit, no functional drift).

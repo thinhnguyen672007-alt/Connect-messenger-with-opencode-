@@ -1,0 +1,40 @@
+Updated 1.94.0 → 1.95.0
+I reviewed the Phase 6 sources directly (shell/git/`npm` and file writes are disabled in this session — every `shell_command`, `monitor_command`, `write_file`, and `edit_file` call returns "requires permissions … use --yolo", so I could not run `git diff`, `npm test`, the checkpoints, or apply a patch). Findings below are from tracing the final working-tree code against the six binding rules.
+
+## Rule-by-rule verification
+
+| Rule | Result |
+|---|---|
+| 1. `sent` only on HTTP 200 + `message_id` | **Violated on empty/whitespace text** (see finding 1). Otherwise correct: `sendChunk` returns an id only for `status===200` + non-empty string `message_id` (`messenger.ts:106-110`); malformed/unparseable 200 → retryable. |
+| 2. Error classification | Mostly correct. `classifyGraphError` matches the table exactly: 190→fatal, 551→permanent, 100/2018001, 10/2018278, generic 10/100/200→permanent, else retryable (`messenger.ts:39-46`); 4/613 retryable with `graphCode` surfaced; sender sets `throttleUntil` (`sender.ts:143-145`). Two gaps: throttle applies only to the *next* tick, and 5xx-with-a-listed-code is classified by code, not status. |
+| 3. 24h window | Correct for visible rows (`sender.ts:102-106`, uses joined `sourceTimestamp`, `attempts` untouched, no API call). But the `INNER JOIN` drops rows whose `messages` row was pruned → never marked expired (finding 2). |
+| 4. Credential guard | Correct (`sender.ts:92-100`, `150-154`) — terminal `failed`, `blocked: reply contained a credential`, no API call, token/secret checked. |
+| 5. Splitting | Correct otherwise: code-point based, 1900 ceiling, prefers `\n` then space, hard-split fallback, no truncation, sequential, never an empty chunk (`messenger.ts:3-21`). Per-row attempts (`recordOutboxFailure`). |
+| 6. Token hygiene | Correct: token only in the request URL; `scrub()` removes it from network and Graph errors (`messenger.ts:138-141`); success/failure/breaker logs never include it. |
+
+## Findings
+
+**1. BLOCKING — a whitespace-only reply is marked `sent` with zero HTTP calls (rule 1 + silent loss).**
+`splitMessageText(" " / "\n" / "  ")` returns `[]`; `sendText` loops zero chunks and resolves `{ messageIds: [], chunks: 0 }` (`messenger.ts:63-73`); the sender then calls `markOutboxSent` and logs `outbox sent: … "chunks":0` (`sender.ts:110-121`). The user gets no reply but the row is terminally `sent`. This is reachable: `OpenCodeClient` only rejects falsy replies (`!reply`), so a whitespace-only model reply is stored in `outbox.reply_text` and hits this path. Fix (one line) in `messenger.ts` after splitting:
+```ts
+const chunks = splitMessageText(text);
+if (chunks.length === 0) {
+  throw new MessengerError("permanent", "unknown: empty message text");
+}
+```
+(terminal, no API call, row → `failed`).
+
+**2. Silent loss — `listPendingOutbox` INNER JOIN vs. message TTL prune.** `store.pruneExpired()` deletes `messages` older than 24h (`store.ts:68-72`) with no regard to pending `outbox` rows; the listing then `JOIN messages` (`store.ts:114-118`), so a still-`pending` outbox row whose message was pruned disappears from the scan, is never marked `response_window_expired` (rule 3), and `countPendingOutbox()` keeps counting it forever. This is realistic here because the sender is disabled until Phase 9 while messages keep flowing. Use a `LEFT JOIN` and treat missing `source_ts` as expired, or gate pruning on outbox.
+
+**3. Throttle is delayed, not applied within the tick (rule 2 nuance).** After a 4/613 the sender sets `throttleUntil` but keeps sending the remaining rows in the same batch (`sender.ts:88-90`), so up to `batchSize-1` more calls fire before the 60s pause — burning attempts during a rate-limit. Should `break`/`return` on 4/613.
+
+**4. Low — 5xx carrying a listed Graph code → permanent.** `classify` ignores the HTTP status for non-200 and trusts `error.code`, so a 5xx whose body carries e.g. code 100 becomes permanent instead of retryable (`messenger.ts:106-136`). Rare but contradicts "5xx = retryable".
+
+**5. Low — timeout covers headers only.** The abort timer is cleared when `fetch` resolves headers (`messenger.ts:95-97`) before `res.json()`; a server that sends headers then stalls the body can block the tick indefinitely (no timeout, then possible unhandled rejection out of `void this.tick()`).
+
+**6. Test gaps.** No coverage for: code 4/613 (throttle/pause), code 2, 10/2018278, generic 10, code 200, 5xx-with-code, empty/whitespace reply (finding 1), `APP_SECRET`-based credential block, the prune/orphan behavior, or partial-chunk duplicate resend.
+
+## Verdict rationale
+There is a concrete, reachable path that marks a row `sent` without any HTTP 200 + `message_id` and silently drops the reply (finding 1), which violates rule 1 and the "marks sent without proof / loses a row silently" checks. I could not apply the fix or run `npm test` / the five checkpoints because this session has shell and file-write tools disabled, so I cannot return FIXED.
+
+VERDICT: FAIL

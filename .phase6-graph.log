@@ -1,0 +1,20 @@
+[10:38:02] graph start: state={'step_index': 0, 'done': [], 'failed': ''}
+[10:38:02] STEP task1-store: dispatching to OpenCode
+[10:38:38] STEP task1-store: verify OK, commits made this step: 1 (expected ~1)
+[10:38:38] STEP task2-store-tests: dispatching to OpenCode
+[10:40:30] STEP task2-store-tests: verify OK, commits made this step: 1 (expected ~1)
+[10:40:30] STEP task3-client: dispatching to OpenCode
+[10:42:02] STEP task3-client: verify OK, commits made this step: 1 (expected ~1)
+[10:42:02] STEP task4-client-tests: dispatching to OpenCode
+[10:43:33] STEP task4-client-tests: verify OK, commits made this step: 1 (expected ~1)
+[10:43:33] STEP task5-sender: dispatching to OpenCode
+[10:44:22] STEP task5-sender: verify OK, commits made this step: 1 (expected ~1)
+[10:44:22] STEP task6-sender-tests: dispatching to OpenCode
+[10:45:33] STEP task6-sender-tests: verify OK, commits made this step: 1 (expected ~1)
+[10:45:33] STEP task7-wire: dispatching to OpenCode
+[10:45:50] STEP task7-wire: verify OK, commits made this step: 0 (expected ~1)
+[10:45:50] STEP task8-testcmd: dispatching to OpenCode
+[10:46:16] STEP task8-testcmd: verify OK, commits made this step: 1 (expected ~1)
+[10:46:16] STEP task9-checkpoint: dispatching to OpenCode
+[10:48:43] STEP task9-checkpoint: verify OK, commits made this step: 1 (expected ~1)
+[10:48:43] GRAPH DONE: ['task1-store', 'task2-store-tests', 'task3-client', 'task4-client-tests', 'task5-sender', 'task6-sender-tests', 'task7-wire', 'task8-testcmd', 'task9-checkpoint']

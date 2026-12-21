@@ -1,0 +1,566 @@
+[0m
+> build · big-pickle
+[0m
+[0m$ [0mls -la && echo "---" && ls -la src scripts 2>/dev/null
+total 232
+drwxr-xr-x. 1 nguyenvuducthinh nguyenvuducthinh  1162 Dec  5 11:13 .
+drwxr-xr-x. 1 nguyenvuducthinh nguyenvuducthinh   760 Nov 30 15:40 ..
+-rw-r--r--. 1 nguyenvuducthinh nguyenvuducthinh  2508 Dec  4 09:57 .cc-review-phase3.log
+-rw-r--r--. 1 nguyenvuducthinh nguyenvuducthinh  2552 Dec  4 10:42 .cc-review-phase4.log
+-rw-r--r--. 1 nguyenvuducthinh nguyenvuducthinh  4564 Dec  4 16:13 .cc-review-phase5.log
+-rw-r--r--. 1 nguyenvuducthinh nguyenvuducthinh  5048 Dec  5 11:12 .cc-review-phase6.log
+drwxr-xr-x. 1 nguyenvuducthinh nguyenvuducthinh    10 Dec  4 09:57 .commandcode
+drwxr-xr-x. 1 nguyenvuducthinh nguyenvuducthinh   406 Dec  5 10:45 dist
+-rw-------. 1 nguyenvuducthinh nguyenvuducthinh    56 Nov 21 20:41 .env
+-rw-r--r--. 1 nguyenvuducthinh nguyenvuducthinh   108 Nov 21 20:40 .env.example
+-rw-r--r--. 1 nguyenvuducthinh nguyenvuducthinh 19863 Dec  4 16:14 .fix-p5.log
+-rw-r--r--. 1 nguyenvuducthinh nguyenvuducthinh    32 Dec  5 11:13 .fix-p6.log
+drwxr-xr-x. 1 nguyenvuducthinh nguyenvuducthinh   222 Dec  5 11:12 .git
+-rw-r--r--. 1 nguyenvuducthinh nguyenvuducthinh    57 Dec  4 10:24 .gitignore
+-rw-r-----. 1 nguyenvuducthinh nguyenvuducthinh  7580 Dec  4 09:42 messenger_phase3_graph.py
+-rw-r-----. 1 nguyenvuducthinh nguyenvuducthinh  8103 Dec  4 10:23 messenger_phase4_graph.py
+-rw-r-----. 1 nguyenvuducthinh nguyenvuducthinh  8351 Dec  4 15:32 messenger_phase5_graph.py
+-rw-r-----. 1 nguyenvuducthinh nguyenvuducthinh  9610 Dec  5 10:37 messenger_phase6_graph.py
+drwxr-xr-x. 1 nguyenvuducthinh nguyenvuducthinh   158 Nov 16 23:03 node_modules
+-rw-r--r--. 1 nguyenvuducthinh nguyenvuducthinh  1175 Dec  5 10:46 package.json
+-rw-r--r--. 1 nguyenvuducthinh nguyenvuducthinh 28513 Nov 16 23:03 package-lock.json
+-rw-r--r--. 1 nguyenvuducthinh nguyenvuducthinh  1016 Dec  4 09:47 .phase3-graph.log
+-rw-r--r--. 1 nguyenvuducthinh nguyenvuducthinh   141 Dec  4 09:47 .phase3-graph-state.json
+-rw-r--r--. 1 nguyenvuducthinh nguyenvuducthinh  1071 Dec  4 10:38 .phase4-graph.log
+-rw-r--r--. 1 nguyenvuducthinh nguyenvuducthinh   134 Dec  4 10:38 .phase4-graph-state.json
+-rw-r--r--. 1 nguyenvuducthinh nguyenvuducthinh  1197 Dec  4 15:42 .phase5-graph.log
+-rw-r--r--. 1 nguyenvuducthinh nguyenvuducthinh   167 Dec  4 15:42 .phase5-graph-state.json
+-rw-r--r--. 1 nguyenvuducthinh nguyenvuducthinh  1514 Dec  5 10:48 .phase6-graph.log
+-rw-r--r--. 1 nguyenvuducthinh nguyenvuducthinh   204 Dec  5 10:48 .phase6-graph-state.json
+-rw-r-----. 1 nguyenvuducthinh nguyenvuducthinh  5628 Dec  3 21:46 .plan-phase2.md
+-rw-r-----. 1 nguyenvuducthinh nguyenvuducthinh  6875 Dec  4 09:42 .plan-phase3.md
+-rw-r-----. 1 nguyenvuducthinh nguyenvuducthinh  8860 Dec  4 10:23 .plan-phase4.md
+-rw-r-----. 1 nguyenvuducthinh nguyenvuducthinh  9921 Dec  4 15:32 .plan-phase5.md
+-rw-r-----. 1 nguyenvuducthinh nguyenvuducthinh 14304 Dec  5 10:37 .plan-phase6.md
+-rw-r--r--. 1 nguyenvuducthinh nguyenvuducthinh  3022 Dec  5 10:10 README.md
+drwxr-xr-x. 1 nguyenvuducthinh nguyenvuducthinh   208 Dec  5 10:47 scripts
+drwxr-xr-x. 1 nguyenvuducthinh nguyenvuducthinh   360 Dec  5 10:45 src
+-rw-r--r--. 1 nguyenvuducthinh nguyenvuducthinh  3273 Dec  5 10:08 .switch-build.log
+-rw-r--r--. 1 nguyenvuducthinh nguyenvuducthinh   250 Nov 16 23:10 tsconfig.json
+---
+scripts:
+total 48
+drwxr-xr-x. 1 nguyenvuducthinh nguyenvuducthinh  208 Dec  5 10:47 .
+drwxr-xr-x. 1 nguyenvuducthinh nguyenvuducthinh 1162 Dec  5 11:13 ..
+-rw-r--r--. 1 nguyenvuducthinh nguyenvuducthinh 2457 Dec  5 10:47 fake-graph.ts
+-rw-r--r--. 1 nguyenvuducthinh nguyenvuducthinh 1315 Dec  4 15:41 fake-opencode.ts
+-rw-r--r--. 1 nguyenvuducthinh nguyenvuducthinh 6564 Dec  4 15:40 opencode-check.ts
+-rw-r--r--. 1 nguyenvuducthinh nguyenvuducthinh 4572 Dec  4 10:30 queue-check.ts
+-rw-r--r--. 1 nguyenvuducthinh nguyenvuducthinh 3783 Dec  4 10:27 replay-check.ts
+-rw-r--r--. 1 nguyenvuducthinh nguyenvuducthinh 5705 Dec  4 10:36 restart-check.ts
+-rw-r--r--. 1 nguyenvuducthinh nguyenvuducthinh 8479 Dec  5 10:47 send-check.ts
+
+src:
+total 100
+drwxr-xr-x. 1 nguyenvuducthinh nguyenvuducthinh  360 Dec  5 10:45 .
+drwxr-xr-x. 1 nguyenvuducthinh nguyenvuducthinh 1162 Dec  5 11:13 ..
+-rw-r--r--. 1 nguyenvuducthinh nguyenvuducthinh 1365 Dec  4 10:24 db.test.ts
+-rw-r--r--. 1 nguyenvuducthinh nguyenvuducthinh 1139 Dec  4 10:24 db.ts
+-rw-r--r--. 1 nguyenvuducthinh nguyenvuducthinh 6140 Dec  5 10:43 messenger.test.ts
+-rw-r--r--. 1 nguyenvuducthinh nguyenvuducthinh 4491 Dec  5 10:41 messenger.ts
+drwxr-xr-x. 1 nguyenvuducthinh nguyenvuducthinh   46 Dec  1 20:40 meta
+-rw-r--r--. 1 nguyenvuducthinh nguyenvuducthinh 3485 Dec  4 15:34 opencode.test.ts
+-rw-r--r--. 1 nguyenvuducthinh nguyenvuducthinh 2958 Dec  5 10:08 opencode.ts
+-rw-r--r--. 1 nguyenvuducthinh nguyenvuducthinh 1013 Dec  4 09:43 queue.test.ts
+-rw-r--r--. 1 nguyenvuducthinh nguyenvuducthinh  407 Dec  4 09:43 queue.ts
+-rw-r--r--. 1 nguyenvuducthinh nguyenvuducthinh 6919 Dec  5 10:45 sender.test.ts
+-rw-r--r--. 1 nguyenvuducthinh nguyenvuducthinh 4858 Dec  5 10:44 sender.ts
+-rw-r--r--. 1 nguyenvuducthinh nguyenvuducthinh 7523 Dec  5 10:48 server.ts
+-rw-r--r--. 1 nguyenvuducthinh nguyenvuducthinh 8059 Dec  5 10:40 store.test.ts
+-rw-r--r--. 1 nguyenvuducthinh nguyenvuducthinh 5997 Dec  5 10:38 store.ts
+-rw-r--r--. 1 nguyenvuducthinh nguyenvuducthinh  127 Dec  1 20:39 types.ts
+-rw-r--r--. 1 nguyenvuducthinh nguyenvuducthinh 8419 Dec  4 15:37 worker.test.ts
+-rw-r--r--. 1 nguyenvuducthinh nguyenvuducthinh 3015 Dec  4 16:14 worker.ts
+[0m
+[0m→ [0mRead src/messenger.ts
+[0m→ [0mRead src/sender.ts
+[0m→ [0mRead src/store.ts
+I'll read the Phase 6 files and tests first.
+[0m→ [0mRead src/messenger.test.ts
+[0m→ [0mRead src/sender.test.ts
+[0m→ [0mRead src/store.test.ts
+[0m→ [0mRead package.json
+Now the test files.
+[0m
+[0m← [0mEdit src/messenger.ts
+Index: /home/nguyenvuducthinh/Documents/Messenger to Opencode/src/messenger.ts
+===================================================================
+--- /home/nguyenvuducthinh/Documents/Messenger to Opencode/src/messenger.ts
++++ /home/nguyenvuducthinh/Documents/Messenger to Opencode/src/messenger.ts
+@@ -64,8 +64,11 @@
+   recipientId: string,
+   text: string,
+ ): Promise<{ messageIds: string[]; chunks: number }> {
+   const chunks = splitMessageText(text);
++  if (chunks.length === 0) {
++    throw new MessengerError("permanent", "unknown: empty message text");
++  }
+   const messageIds: string[] = [];
+   for (const chunk of chunks) {
+     messageIds.push(await this.sendChunk(recipientId, chunk));
+   }
+
+[0m
+[0m← [0mEdit src/messenger.ts
+Index: /home/nguyenvuducthinh/Documents/Messenger to Opencode/src/messenger.ts
+===================================================================
+--- /home/nguyenvuducthinh/Documents/Messenger to Opencode/src/messenger.ts
++++ /home/nguyenvuducthinh/Documents/Messenger to Opencode/src/messenger.ts
+@@ -78,35 +78,38 @@
+ private async sendChunk(recipientId: string, chunk: string): Promise<string> {
+   const controller = new AbortController();
+   const timer = setTimeout(() => controller.abort(), this.timeoutMs);
+   let res: Response;
++  let body: unknown;
+   try {
+-    res = await fetch(
+-      `${this.baseUrl}/me/messages?access_token=${encodeURIComponent(this.token)}`,
+-      {
+-        method: "POST",
+-        headers: { "content-type": "application/json" },
+-        body: JSON.stringify({
+-          recipient: { id: recipientId },
+-          messaging_type: "RESPONSE",
+-          message: { text: chunk },
+-        }),
+-        signal: controller.signal,
+-      },
+-    );
+-  } catch (err) {
+-    throw this.networkError(err);
++    try {
++      res = await fetch(
++        `${this.baseUrl}/me/messages?access_token=${encodeURIComponent(this.token)}`,
++        {
++          method: "POST",
++          headers: { "content-type": "application/json" },
++          body: JSON.stringify({
++            recipient: { id: recipientId },
++            messaging_type: "RESPONSE",
++            message: { text: chunk },
++          }),
++          signal: controller.signal,
++        },
++      );
++    } catch (err) {
++      throw this.networkError(err);
++    }
++
++    try {
++      body = await res.json();
++    } catch (err) {
++      if (controller.signal.aborted) throw this.networkError(err);
++      body = undefined;
++    }
+   } finally {
+     clearTimeout(timer);
+   }
+ 
+-  let body: unknown;
+-  try {
+-    body = await res.json();
+-  } catch {
+-    body = undefined;
+-  }
+-
+   if (res.status === 200) {
+     const messageId = (body as { message_id?: unknown } | undefined)?.message_id;
+     if (typeof messageId === "string" && messageId) return messageId;
+     throw new MessengerError("retryable", "unknown: 200 without message_id");
+
+[0m
+[0m← [0mEdit src/messenger.ts
+Index: /home/nguyenvuducthinh/Documents/Messenger to Opencode/src/messenger.ts
+===================================================================
+--- /home/nguyenvuducthinh/Documents/Messenger to Opencode/src/messenger.ts
++++ /home/nguyenvuducthinh/Documents/Messenger to Opencode/src/messenger.ts
+@@ -123,8 +123,11 @@
+   return new MessengerError("retryable", this.scrub(`network: ${message}`));
+ }
+ 
+ private classify(status: number, body: unknown): MessengerError {
++  if (status >= 500) {
++    return new MessengerError("retryable", `unknown: HTTP ${status}`);
++  }
+   const error = (body as { error?: unknown } | undefined)?.error;
+   if (error && typeof error === "object") {
+     const e = error as { message?: unknown; code?: unknown; error_subcode?: unknown };
+     if (typeof e.code === "number") {
+
+[0m
+[0m← [0mEdit src/store.ts
+Index: /home/nguyenvuducthinh/Documents/Messenger to Opencode/src/store.ts
+===================================================================
+--- /home/nguyenvuducthinh/Documents/Messenger to Opencode/src/store.ts
++++ /home/nguyenvuducthinh/Documents/Messenger to Opencode/src/store.ts
+@@ -13,9 +13,9 @@
+   lastError: string | null;
+   createdAt: number;
+   updatedAt: number;
+   sentAt: number | null;
+-  sourceTimestamp: number;
++  sourceTimestamp: number | null;
+ };
+ 
+ export class SqliteStore {
+   private readonly db: DatabaseSync;
+
+[0m
+[0m← [0mEdit src/store.ts
+Index: /home/nguyenvuducthinh/Documents/Messenger to Opencode/src/store.ts
+===================================================================
+--- /home/nguyenvuducthinh/Documents/Messenger to Opencode/src/store.ts
++++ /home/nguyenvuducthinh/Documents/Messenger to Opencode/src/store.ts
+@@ -111,9 +111,9 @@
+      outbox.updated_at AS updated_at,
+      outbox.sent_at AS sent_at,
+      messages.message_timestamp AS source_ts
+    FROM outbox
+-   JOIN messages ON messages.mid = outbox.mid
++   LEFT JOIN messages ON messages.mid = outbox.mid
+    WHERE outbox.status = 'pending'
+    ORDER BY outbox.created_at ASC, outbox.id ASC
+    LIMIT ?`,
+ )
+
+[0m
+[0m← [0mEdit src/store.ts
+Index: /home/nguyenvuducthinh/Documents/Messenger to Opencode/src/store.ts
+===================================================================
+--- /home/nguyenvuducthinh/Documents/Messenger to Opencode/src/store.ts
++++ /home/nguyenvuducthinh/Documents/Messenger to Opencode/src/store.ts
+@@ -127,9 +127,9 @@
+   last_error: string | null;
+   created_at: number;
+   updated_at: number;
+   sent_at: number | null;
+-  source_ts: number;
++  source_ts: number | null;
+ }>;
+ return rows.map((row) => ({
+   id: row.id,
+   mid: row.mid,
+
+[0m
+[0m← [0mEdit src/sender.ts
+Index: /home/nguyenvuducthinh/Documents/Messenger to Opencode/src/sender.ts
+===================================================================
+--- /home/nguyenvuducthinh/Documents/Messenger to Opencode/src/sender.ts
++++ /home/nguyenvuducthinh/Documents/Messenger to Opencode/src/sender.ts
+@@ -98,9 +98,9 @@
+   this.logFailure(row, result, lastError);
+   continue;
+ }
+ 
+-if (this.now() > row.sourceTimestamp + WINDOW_MS) {
++if (row.sourceTimestamp === null || this.now() > row.sourceTimestamp + WINDOW_MS) {
+   this.store.markOutboxExpired(row.id);
+   this.log(`outbox expired: ${row.mid} response window closed`);
+   continue;
+ }
+
+[0m
+[0m← [0mEdit src/sender.ts
+Index: /home/nguyenvuducthinh/Documents/Messenger to Opencode/src/sender.ts
+===================================================================
+--- /home/nguyenvuducthinh/Documents/Messenger to Opencode/src/sender.ts
++++ /home/nguyenvuducthinh/Documents/Messenger to Opencode/src/sender.ts
+@@ -141,8 +141,9 @@
+       this.logFailure(row, result, error.lastError);
+ 
+       if (error.graphCode === 4 || error.graphCode === 613) {
+         this.throttleUntil = this.now() + THROTTLE_MS;
++        return;
+       }
+     }
+   }
+ }
+
+[0m
+Making the edits.
+[0m← [0mEdit src/messenger.test.ts
+Index: /home/nguyenvuducthinh/Documents/Messenger to Opencode/src/messenger.test.ts
+===================================================================
+--- /home/nguyenvuducthinh/Documents/Messenger to Opencode/src/messenger.test.ts
++++ /home/nguyenvuducthinh/Documents/Messenger to Opencode/src/messenger.test.ts
+@@ -106,15 +106,29 @@
+ err = await capture(() => client.sendText("user_1", "x"));
+ assert.equal(err.bucket, "retryable", "dropped response retryable");
+ 
+ requests.length = 0;
++script = (res) => send(res, 200, { message_id: "m_should_not" });
++err = await capture(() => client.sendText("user_1", "   \n\t "));
++assert.equal(err.bucket, "permanent", "whitespace-only text is permanent");
++assert.equal(requests.length, 0, "empty reply sends no requests");
++
++requests.length = 0;
+ script = (res) => send(res, 500, { error: "boom" });
+ err = await capture(() => client.sendText("user_1", "x"));
+ assert.equal(err.bucket, "retryable", "HTTP 500 retryable");
+ assert.match(err.lastError, /HTTP 500/);
+ 
+ requests.length = 0;
+ script = (res) =>
++  send(res, 500, {
++    error: { message: "server error", type: "OAuthException", code: 100 },
++  });
++err = await capture(() => client.sendText("user_1", "x"));
++assert.equal(err.bucket, "retryable", "HTTP 500 with graph code 100 retryable");
++
++requests.length = 0;
++script = (res) =>
+   send(res, 400, {
+     error: { message: "Invalid OAuth access token.", type: "OAuthException", code: 190 },
+   });
+ err = await capture(() => client.sendText("user_1", "x"));
+
+[0m
+[0m← [0mEdit src/sender.test.ts
+Index: /home/nguyenvuducthinh/Documents/Messenger to Opencode/src/sender.test.ts
+===================================================================
+--- /home/nguyenvuducthinh/Documents/Messenger to Opencode/src/sender.test.ts
++++ /home/nguyenvuducthinh/Documents/Messenger to Opencode/src/sender.test.ts
+@@ -204,8 +204,46 @@
+     assert.equal(outboxRow(db, "second").status, "sent");
+     db.close();
+   }
+ 
++  now = BASE;
++  calls.length = 0;
++  {
++    const { db, store } = open("throttle");
++    seed(store, "m1", "user-1", "first");
++    now += 1;
++    seed(store, "m2", "user-2", "second");
++    respond = async () => {
++      throw new MessengerError("retryable", "graph:613/0: rate limited", 613);
++    };
++    const sender = new OutboxSender(store, client, { now: clock, log: () => {} });
++    await sender.tick();
++    assert.deepEqual(
++      calls.map((call) => call.recipientId),
++      ["user-1"],
++      "throttle stops the current tick",
++    );
++    assert.equal(outboxRow(db, "m1").status, "pending", "throttled row stays pending");
++    assert.equal(outboxRow(db, "m2").attempts, 0, "second row not attempted");
++    db.close();
++  }
++
++  now = BASE;
++  calls.length = 0;
++  {
++    const { db, store } = open("orphaned");
++    seed(store, "m1", "user-1", "orphan");
++    db.prepare("DELETE FROM messages WHERE mid = ?").run("m1");
++    respond = async () => ({ messageIds: ["m_orphan"], chunks: 1 });
++    const sender = new OutboxSender(store, client, { now: clock, log: () => {} });
++    await sender.tick();
++    const row = outboxRow(db, "m1");
++    assert.equal(row.status, "failed", "orphaned row is expired");
++    assert.equal(row.last_error, "response_window_expired");
++    assert.equal(calls.length, 0, "orphaned row never calls the client");
++    db.close();
++  }
++
+   console.log("sender ok");
+ } finally {
+   rmSync(dir, { recursive: true, force: true });
+ }
+
+[0m
+Now add tests.
+[0m→ [0mRead src/messenger.ts[90m [offset=63, limit=85][0m
+[0m
+[0m$ [0mnpx tsc --noEmit 2>&1 | head -40
+(no output)
+[0m
+Typecheck clean. Run tests.
+[0m$ [0mnpm test 2>&1 | tail -40
+> messenger-to-opencode@1.0.0 test
+> tsx src/meta/parser.test.ts && tsx src/db.test.ts && tsx src/store.test.ts && tsx src/queue.test.ts && tsx src/worker.test.ts && tsx src/opencode.test.ts && tsx src/messenger.test.ts && tsx src/sender.test.ts
+
+parser ok
+db ok
+(node:111445) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node-22 --trace-warnings ...` to show where the warning was created)
+node:internal/modules/run_main:123
+    triggerUncaughtException(
+    ^
+
+AssertionError [ERR_ASSERTION]: pending outbox is oldest first
++ actual - expected
+
+  [
++   'm3',
+    'o1',
+    'o2',
+    'o3',
+    'o4'
+  ]
+
+    at <anonymous> (/home/nguyenvuducthinh/Documents/Messenger to Opencode/src/store.test.ts:120:10)
+    at ModuleJob.run (node:internal/modules/esm/module_job:343:25)
+    at async onImport.tracePromise.__proto__ (node:internal/modules/esm/loader:681:26)
+    at async asyncRunEntryPointWithESMLoader (node:internal/modules/run_main:117:5) {
+  generatedMessage: false,
+  code: 'ERR_ASSERTION',
+  actual: [ 'm3', 'o1', 'o2', 'o3', 'o4' ],
+  expected: [ 'o1', 'o2', 'o3', 'o4' ],
+  operator: 'deepStrictEqual',
+  diff: 'simple'
+}
+
+Node.js v22.23.1
+[0m
+Store test now surfaces the orphaned `m3` row (expected with LEFT JOIN). Clean it up in the test setup so the remaining assertions stay focused.
+[0m← [0mEdit src/store.test.ts
+Index: /home/nguyenvuducthinh/Documents/Messenger to Opencode/src/store.test.ts
+===================================================================
+--- /home/nguyenvuducthinh/Documents/Messenger to Opencode/src/store.test.ts
++++ /home/nguyenvuducthinh/Documents/Messenger to Opencode/src/store.test.ts
+@@ -84,8 +84,10 @@
+ now = 24 * HOUR + 1;
+ assert.equal(reopened.accept(message("m2")), true, "new mid accepted past prune threshold");
+ assert.equal(reopened.accept(message("m1")), true, "pruned mid accepts again");
+ 
++db.prepare("DELETE FROM outbox WHERE mid = ?").run("m3");
++
+ const fresh = db
+   .prepare("SELECT COUNT(*) AS count FROM messages WHERE mid = ?")
+   .get("m1") as { count: number };
+ assert.equal(fresh.count, 1, "expired mid gets a fresh messages row");
+
+[0m
+[0m$ [0mnpm test 2>&1 | tail -40
+> messenger-to-opencode@1.0.0 test
+> tsx src/meta/parser.test.ts && tsx src/db.test.ts && tsx src/store.test.ts && tsx src/queue.test.ts && tsx src/worker.test.ts && tsx src/opencode.test.ts && tsx src/messenger.test.ts && tsx src/sender.test.ts
+
+parser ok
+db ok
+(node:111701) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node-22 --trace-warnings ...` to show where the warning was created)
+store ok
+(node:111719) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node-22 --trace-warnings ...` to show where the warning was created)
+queue ok
+(node:111779) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node-22 --trace-warnings ...` to show where the warning was created)
+worker ok
+worker replies ok
+opencode ok
+messenger ok
+sender ok
+(node:111849) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node-22 --trace-warnings ...` to show where the warning was created)
+[0m
+All tests pass. Run five checkpoints.
+[0m$ [0mfor s in replay-check queue-check restart-check opencode-check send-check; do echo "=== $s ==="; npx tsx scripts/$s.ts || exit 1; done
+=== replay-check ===
+replay check ok
+=== queue-check ===
+queue check ok
+=== restart-check ===
+(node:112068) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node-22 --trace-warnings ...` to show where the warning was created)
+restart check ok
+=== opencode-check ===
+(node:112161) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node-22 --trace-warnings ...` to show where the warning was created)
+opencode check ok
+=== send-check ===
+(node:112259) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node-22 --trace-warnings ...` to show where the warning was created)
+send check ok
+[0m
+[0m$ [0mgit status --short && echo "---DIFFSTAT---" && git diff --stat
+M src/messenger.test.ts
+ M src/messenger.ts
+ M src/sender.test.ts
+ M src/sender.ts
+ M src/store.test.ts
+ M src/store.ts
+?? .cc-review-phase3.log
+?? .cc-review-phase4.log
+?? .cc-review-phase5.log
+?? .cc-review-phase6.log
+?? .commandcode/
+?? .fix-p5.log
+?? .fix-p6.log
+?? .phase3-graph-state.json
+?? .phase3-graph.log
+?? .phase4-graph-state.json
+?? .phase4-graph.log
+?? .phase5-graph-state.json
+?? .phase5-graph.log
+?? .phase6-graph-state.json
+?? .phase6-graph.log
+?? .plan-phase3.md
+?? .plan-phase4.md
+?? .plan-phase5.md
+?? .plan-phase6.md
+?? .switch-build.log
+?? messenger_phase3_graph.py
+?? messenger_phase4_graph.py
+?? messenger_phase5_graph.py
+?? messenger_phase6_graph.py
+---DIFFSTAT---
+ src/messenger.test.ts | 14 ++++++++++++++
+ src/messenger.ts      | 53 ++++++++++++++++++++++++++++++---------------------
+ src/sender.test.ts    | 38 ++++++++++++++++++++++++++++++++++++
+ src/sender.ts         |  3 ++-
+ src/store.test.ts     |  2 ++
+ src/store.ts          |  6 +++---
+ 6 files changed, 90 insertions(+), 26 deletions(-)
+[0m
+All pass. Review diff then commit.
+[0m$ [0mgit log --oneline -5
+e312e09 test(checkpoint): end-to-end reply delivered via fake Graph
+40f8133 chore(test): wire npm test to messenger and sender suites
+f0fe492 test(sender): cover delivery, breaker, expiry and credential guard
+cc3e80c feat(sender): poll outbox and deliver pending replies with breaker and window checks
+516c57c test(messenger): cover splitting, classification and token hygiene against fake Graph
+[0m
+[0m$ [0mgit add src/messenger.ts src/messenger.test.ts src/sender.ts src/sender.test.ts src/store.ts src/store.test.ts && git commit -m "fix(sender): guard empty replies, orphaned rows, throttle and 5xx classification" && git status --short && git log --oneline -1
+[main 3609378] fix(sender): guard empty replies, orphaned rows, throttle and 5xx classification
+ 6 files changed, 90 insertions(+), 26 deletions(-)
+?? .cc-review-phase3.log
+?? .cc-review-phase4.log
+?? .cc-review-phase5.log
+?? .cc-review-phase6.log
+?? .commandcode/
+?? .fix-p5.log
+?? .fix-p6.log
+?? .phase3-graph-state.json
+?? .phase3-graph.log
+?? .phase4-graph-state.json
+?? .phase4-graph.log
+?? .phase5-graph-state.json
+?? .phase5-graph.log
+?? .phase6-graph-state.json
+?? .phase6-graph.log
+?? .plan-phase3.md
+?? .plan-phase4.md
+?? .plan-phase5.md
+?? .plan-phase6.md
+?? .switch-build.log
+?? messenger_phase3_graph.py
+?? messenger_phase4_graph.py
+?? messenger_phase5_graph.py
+?? messenger_phase6_graph.py
+3609378 fix(sender): guard empty replies, orphaned rows, throttle and 5xx classification
+[0m
+Done. All five fixes applied; `npm test` + all five checkpoints pass; committed `3609378`.
+
+- `sendText` throws permanent `unknown: empty message text` on zero chunks.
+- `listPendingOutbox` LEFT JOIN; `sourceTimestamp: number | null`; sender expires null-source rows.
+- Throttle codes 4/613 now `return` and stop the tick.
+- HTTP >=500 retryable before Graph code lookup.
+- Timeout timer cleared only after `res.json()`.
+
+Note: excluded pre-existing untracked phase logs/artifacts from commit (unrelated to task).
