@@ -20,7 +20,7 @@ Step by step:
 4. OpenCode runs the task and returns the result.
 5. The server sends the result back to me through the Messenger Send API.
 
-Where it stands today: the full round trip works. The webhook verifies and parses incoming messages, duplicates are filtered out in SQLite, an in-memory queue plus worker feeds each message to OpenCode (one session per message, `build` agent), and an outbox sender delivers the reply through the Send API. Two parts switch on only when configured: without `OPENCODE_URL` the worker runs in stub mode, and without `PAGE_ACCESS_TOKEN` replies stay `pending` in the outbox instead of being sent. The next step is moving the outbound send path to Redis + BullMQ (see Status).
+Where it stands today: the full round trip works. The webhook verifies and parses incoming messages, duplicates are filtered out in SQLite, an in-memory queue plus worker feeds each message to OpenCode (one session per message, `build` agent), and an outbox sender delivers the reply through the Send API. Three parts switch on only when configured: without `OPENCODE_URL` the worker runs in stub mode, without `PAGE_ACCESS_TOKEN` replies stay `pending` in the outbox instead of being sent, and when `REDIS_URL` is set the outbound send path moves to Redis + BullMQ (otherwise the Phase 6 poll sender runs). Phase 7 is done; the next step is observability and config hardening (see Status).
 
 ## Endpoints
 
@@ -40,7 +40,7 @@ Where it stands today: the full round trip works. The webhook verifies and parse
 - [x] SQLite persistence — dedupe marks and messages survive restarts (single-transaction accept, durable via PRIMARY KEY)
 - [x] Dispatch to OpenCode over HTTP — per-message session with the `build` agent, reply stored in the outbox as `pending` in the same transaction that marks the message processed (enabled when `OPENCODE_URL` is set; otherwise the worker runs in stub mode)
 - [x] Reply to the user through the Messenger Send API — an outbox sender polls pending rows and delivers them (enabled when `PAGE_ACCESS_TOKEN` is set; long replies split at 1900 characters, errors classified retryable/permanent, a Graph 190 halts the sender without burning attempts)
-- [ ] Redis + BullMQ for the outbound send path — retry with backoff and a dead-letter queue, SQLite stays the source of truth
+- [x] Redis + BullMQ for the outbound send path — retry with backoff and a dead-letter queue, SQLite stays the source of truth (`REDIS_URL` unset keeps the poll sender)
 - [ ] Observability and config hardening
 - [ ] Public URL and Meta app dashboard setup (go live)
 - [ ] Dockerize the whole stack
@@ -64,8 +64,12 @@ npm run dev
 | `PAGE_ACCESS_TOKEN` | no | Page token for the Send API; enables the outbox sender |
 | `FB_GRAPH_URL` | no | Graph API base URL override |
 | `FB_TIMEOUT_MS` | no | Timeout for Graph API calls |
-| `OUTBOX_POLL_MS` | no | How often the sender polls the outbox |
-| `OUTBOX_MAX_ATTEMPTS` | no | Max delivery attempts before a row is marked `failed` |
+| `OUTBOX_POLL_MS` | no | How often the poll sender scans the outbox (poll mode only) |
+| `OUTBOX_MAX_ATTEMPTS` | no | Max delivery attempts (poll sender and BullMQ job attempts) |
+| `REDIS_URL` | no | Redis for BullMQ outbound send path; unset = Phase 6 poll sender, no Redis connection |
+| `SEND_BACKOFF_MS` | no | Base exponential retry delay for BullMQ send jobs (default 5000) |
+| `SEND_THROTTLE_MS` | no | Queue pause length after Graph 4/613 rate limit (default 60000) |
+| `RECONCILE_MS` | no | Reconciler sweep interval for pending outbox rows (default 30000) |
 | `DB_PATH` | no | SQLite database file location |
 | `WORKER_DELAY_MS` | no | Worker pacing between jobs |
 | `PORT` | no | Not read from env yet; the server listens on `3000` |
@@ -73,7 +77,19 @@ npm run dev
 ## Test
 
 ```bash
-npm test   # all suites: parser, db, store, queue, worker, opencode, messenger, sender
+npm test   # all suites: parser, config, redis, send-queue, db, store, queue, worker, reconciler, opencode, messenger, sender, send-worker
+```
+
+Checkpoint scripts (the Phase 7 ones need Redis on `127.0.0.1:6379`):
+
+```bash
+npx tsx scripts/replay-check.ts      # Phase 2 dedupe
+npx tsx scripts/queue-check.ts       # Phase 3 queue + worker
+npx tsx scripts/restart-check.ts     # Phase 4 SQLite restart durability
+npx tsx scripts/opencode-check.ts    # Phase 5 OpenCode dispatch
+npx tsx scripts/send-check.ts        # Phase 6 Send API, poll sender
+npx tsx scripts/bullmq-check.ts      # Phase 7 Send API, BullMQ sender + startup modes
+npx tsx scripts/p7-drills.ts         # Phase 7 drills 1-7
 ```
 
 Smoke checks against a running server:
@@ -83,8 +99,38 @@ curl -s http://127.0.0.1:3000/health
 curl -s "http://127.0.0.1:3000/webhook?hub.mode=subscribe&hub.verify_token=<redacted>"
 ```
 
+## Redis + BullMQ (Phase 7)
+
+Run Redis locally:
+
+```bash
+docker run -d --name messenger-redis --restart unless-stopped \
+  -p 127.0.0.1:6379:6379 \
+  -v messenger-redis-data:/data \
+  redis:7-alpine redis-server --appendonly yes --maxmemory-policy noeviction
+```
+
+Then set `REDIS_URL=redis://127.0.0.1:6379` in `.env`. AOF plus `noeviction` matter because queue jobs are data that must survive, not a cache.
+
+How the outbound send path works:
+
+- SQLite `outbox` remains the single source of truth. BullMQ carries delivery only; payload is `{ v: 1, outboxId }` and the jobId is `send-<outboxId>` (BullMQ rejects `:` in custom ids).
+- The producer tries to enqueue right after writing the reply; the reconciler is the guarantee: it re-enqueues every `pending` row at startup and every `RECONCILE_MS`.
+- The worker re-reads the row and no-ops unless it is still `pending`. It applies the Phase 6 rules at execution time: 24h response window, credential guard, split at 1900 code points, sent only on HTTP 200 with `message_id`.
+- Retryable errors mirror `attempts` and `last_error` to the row and retry with exponential backoff (`OUTBOX_MAX_ATTEMPTS`, `SEND_BACKOFF_MS`). Permanent errors mark the row `failed`. Graph 4/613 pauses the queue for `SEND_THROTTLE_MS`. Graph 190 pauses the queue, records nothing on any row, and startup `resume()` acknowledges a fixed token.
+- Dead letter: terminal truth is `outbox.status = 'failed'` plus `last_error`; BullMQ failed jobs are retained for inspection. `tsx scripts/dlq.ts list` shows failed rows; `tsx scripts/dlq.ts requeue <outboxId>` resets a row to pending and the reconciler re-enqueues it.
+- Dual mode: `REDIS_URL` unset keeps the Phase 6 poll sender with no Redis connection (`redis: not configured, poll sender active`). `REDIS_URL` set but Redis unreachable logs `redis reachable: no`, never blocks startup, and has no poll fallback (that would double-send); rows stay pending until Redis returns or the var is unset and the server restarted.
+- Graceful shutdown on SIGTERM/SIGINT closes the worker and queue, then disconnects Redis, bounded so a dead Redis cannot block exit.
+
+Honesty clause: at this scale BullMQ is a curriculum choice, not an engineering necessity — a `next_attempt_at` column plus the poller would solve the same problem. It is here to learn delayed jobs, backoff, stalled-job recovery and DLQ semantics on the tool the industry uses. Duplicates under at-least-once delivery are bounded and detected, never claimed to be zero.
+
+| Failure | What happens |
+|---|---|
+| Server crash before enqueue | reconciler re-enqueues the pending row |
+| Server crash after Graph 200, before SQLite update | the send repeats once, row converges to `sent` |
+| Redis down or flushed | pending rows stay `pending`, no poll fallback, reconciler drains after Redis returns |
+| Graph 190 | queue paused, no row changes, restart resumes after fixing `PAGE_ACCESS_TOKEN` |
+
 ## Next phase
 
-Phase 7 moves the outbound send path to Redis + BullMQ: BullMQ carries only delivery, the inbound queue stays in memory, and SQLite remains the source of truth. Failed deliveries stay inspectable as a dead-letter state in SQLite instead of disappearing into the queue backend.
-
-Redis is not strictly required at this scale, a SQLite queue table could work. It is chosen on purpose to learn how real systems run background jobs, retries and dead letter queues.
+Phase 8 hardens observability and config: JSON logs, startup env validation, `/health` and `/ready`, secret redaction, and tracing one `mid` from webhook to send.

@@ -4,6 +4,33 @@ A running log of what each phase of this learning project added. The README
 Status section tracks the same ground as a checklist; this file keeps the
 history in one place.
 
+## Phase 7 — Redis + BullMQ outbound queue (done 2026-12-22)
+
+- When `REDIS_URL` is set, the outbound send path runs on Redis + BullMQ;
+  SQLite `outbox` remains the single source of truth and the inbound path stays
+  in memory.
+- Jobs carry only `{ v: 1, outboxId }` with deterministic jobId
+  `send-<outboxId>` (BullMQ 6 rejects `:` in custom ids).
+- The reconciler re-enqueues pending outbox rows at startup and every
+  `RECONCILE_MS`; deterministic jobIds prevent duplicate work.
+- The send worker re-checks pending state, the 24h window and the credential
+  guard at execution time, mirrors attempts/last_error to SQLite, retries
+  retryable errors with exponential backoff, fails permanent errors, pauses the
+  queue for Graph 4/613, and halts on Graph 190 without touching rows; startup
+  resumes the queue.
+- DLQ tooling: `scripts/dlq.ts list` and `scripts/dlq.ts requeue <outboxId>`;
+  BullMQ failed jobs are retained for inspection.
+- Dual mode: `REDIS_URL` unset keeps the Phase 6 poll sender; Redis down leaves
+  rows pending with no poll fallback and startup logs `redis reachable: no`.
+- Startup logs `messenger sender: bullmq` vs
+  `redis: not configured, poll sender active`; graceful shutdown closes worker
+  and Redis connection with a bounded timeout.
+- Drills `scripts/p7-drills.ts` (7 acceptance drills, including SIGKILL after
+  Graph 200 and 190 on job 3 of 10) and `scripts/bullmq-check.ts` (server round
+  trip + Redis-down startup).
+- Honesty clause: at this scale BullMQ is a curriculum choice; a
+  `next_attempt_at` column plus the poller would suffice.
+
 ## Phase 6 — Messenger Send API (done 2026-12-05)
 
 - Outbox sender polls `pending` rows in SQLite and delivers replies through
@@ -51,3 +78,5 @@ history in one place.
 - 2026-12-06: README refreshed.
 - 2026-12-07: `.env.example` synced with every variable the code reads.
 - 2026-12-08: README gained the Phase 7 (Redis + BullMQ) next-phase note.
+- 2026-12-22: README Phase 7 section, env table, honesty clause and
+  crash-behaviour table; `docs/p7-checklist.md` completed.
