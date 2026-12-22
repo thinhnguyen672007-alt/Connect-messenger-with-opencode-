@@ -15,6 +15,8 @@ function msg(mid: string): QueuedMessage {
   return { senderId: "s1", pageId: "p1", mid, text: mid, timestamp: 0, receivedAt: 0 };
 }
 
+const tick = (): Promise<void> => new Promise<void>((resolve) => setImmediate(resolve));
+
 const logs: string[] = [];
 const queue = new MessageQueue();
 const worker = new Worker(queue, { delayMs: 20, log: (line) => logs.push(line) });
@@ -202,6 +204,110 @@ try {
   } finally {
     successDb.close();
     rmSync(successDir, { recursive: true, force: true });
+  }
+
+  const enqueueDir = mkdtempSync(join(tmpdir(), "worker-enqueue-"));
+  const enqueueDb = openDb(join(enqueueDir, "test.db"));
+  const enqueueStore = new SqliteStore(enqueueDb);
+  try {
+    messageScript = happyScript;
+    const enqueued: number[] = [];
+    const enqueueQueue = new MessageQueue();
+    enqueueStore.accept(msg("enqueue"));
+    enqueueQueue.enqueue(msg("enqueue"));
+    const enqueueWorker = new Worker(enqueueQueue, {
+      log: () => {},
+      client,
+      store: enqueueStore,
+      sendQueue: {
+        async enqueue(outboxId) {
+          enqueued.push(outboxId);
+          return true;
+        },
+      },
+    });
+    enqueueWorker.start();
+    await enqueueWorker.drain();
+    await tick();
+    const row = enqueueDb
+      .prepare("SELECT id FROM outbox WHERE mid = ?")
+      .get("enqueue") as { id: number };
+    assert.deepEqual(enqueued, [row.id], "reply enqueues its outbox id once");
+
+    const noQueueDir = mkdtempSync(join(tmpdir(), "worker-no-queue-"));
+    const noQueueDb = openDb(join(noQueueDir, "test.db"));
+    const noQueueStore = new SqliteStore(noQueueDb);
+    try {
+      const noQueue = new MessageQueue();
+      noQueueStore.accept(msg("no-queue"));
+      noQueue.enqueue(msg("no-queue"));
+      const noQueueWorker = new Worker(noQueue, {
+        log: () => {},
+        client,
+        store: noQueueStore,
+      });
+      noQueueWorker.start();
+      await noQueueWorker.drain();
+      await tick();
+      const noQueueRow = noQueueDb
+        .prepare("SELECT status FROM outbox WHERE mid = ?")
+        .get("no-queue") as { status: string };
+      assert.equal(noQueueRow.status, "pending", "poll mode stores the outbox row without enqueue");
+    } finally {
+      noQueueDb.close();
+      rmSync(noQueueDir, { recursive: true, force: true });
+    }
+  } finally {
+    enqueueDb.close();
+    rmSync(enqueueDir, { recursive: true, force: true });
+  }
+
+  const failEnqueueDir = mkdtempSync(join(tmpdir(), "worker-fail-enqueue-"));
+  const failEnqueueDb = openDb(join(failEnqueueDir, "test.db"));
+  const failEnqueueStore = new SqliteStore(failEnqueueDb);
+  try {
+    messageScript = happyScript;
+    const logs: string[] = [];
+    const failQueue = new MessageQueue();
+    failEnqueueStore.accept(msg("enqueue-bad"));
+    failEnqueueStore.accept(msg("enqueue-after"));
+    failQueue.enqueue(msg("enqueue-bad"));
+    failQueue.enqueue(msg("enqueue-after"));
+    const failWorker = new Worker(failQueue, {
+      log: (line) => logs.push(line),
+      client,
+      store: failEnqueueStore,
+      sendQueue: {
+        async enqueue() {
+          throw new Error("redis down");
+        },
+      },
+    });
+    failWorker.start();
+    await failWorker.drain();
+    await tick();
+    const processed = failEnqueueDb
+      .prepare("SELECT mid, processed_at FROM messages ORDER BY mid")
+      .all() as Array<{ mid: string; processed_at: number | null }>;
+    assert.equal(processed.length, 2, "both messages stored");
+    for (const message of processed) {
+      assert.notEqual(message.processed_at, null, `enqueue failure does not stop ${message.mid}`);
+    }
+    const outboxCount = failEnqueueDb
+      .prepare("SELECT COUNT(*) AS count FROM outbox")
+      .get() as { count: number };
+    assert.equal(outboxCount.count, 2, "both replies written to outbox despite enqueue failure");
+    assert.ok(
+      logs.some((line) => line === "outbox enqueue failed: enqueue-bad redis down"),
+      "enqueue failure is logged with mid and error",
+    );
+    assert.ok(
+      logs.includes("worker processed: enqueue-after"),
+      "worker pump continues after an enqueue failure",
+    );
+  } finally {
+    failEnqueueDb.close();
+    rmSync(failEnqueueDir, { recursive: true, force: true });
   }
 
   const failureDir = mkdtempSync(join(tmpdir(), "worker-reply-failure-"));

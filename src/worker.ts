@@ -3,12 +3,17 @@ import type { MessageQueue, QueuedMessage } from "./queue.js";
 import type { SqliteStore } from "./store.js";
 import type { OpenCodeClient } from "./opencode.js";
 
+export type OutboxEnqueuer = {
+  enqueue(outboxId: number): Promise<unknown>;
+};
+
 export type WorkerOptions = {
   delayMs?: number;
   log?: (message: string) => void;
   process?: (job: QueuedMessage) => void | Promise<void>;
   store?: SqliteStore;
   client?: OpenCodeClient;
+  sendQueue?: OutboxEnqueuer;
 };
 
 export class Worker {
@@ -18,6 +23,7 @@ export class Worker {
   private readonly process?: (job: QueuedMessage) => void | Promise<void>;
   private readonly store?: SqliteStore;
   private readonly client?: OpenCodeClient;
+  private readonly sendQueue?: OutboxEnqueuer;
 
   private running = false;
   private pumping = false;
@@ -26,7 +32,7 @@ export class Worker {
 
   constructor(
     queue: MessageQueue,
-    { delayMs = 0, log = console.log, process, store, client }: WorkerOptions = {},
+    { delayMs = 0, log = console.log, process, store, client, sendQueue }: WorkerOptions = {},
   ) {
     this.queue = queue;
     this.delayMs = delayMs;
@@ -34,6 +40,7 @@ export class Worker {
     this.process = process;
     this.store = store;
     this.client = client;
+    this.sendQueue = sendQueue;
   }
 
   async processMessage(job: QueuedMessage): Promise<boolean> {
@@ -43,7 +50,7 @@ export class Worker {
     }
     if (this.client) {
       const reply = await this.client.generateReply(job.text);
-      this.store!.completeWithReply(job.mid, job.senderId, reply.replyText);
+      const outboxId = this.store!.completeWithReply(job.mid, job.senderId, reply.replyText);
       this.log(`worker processed: ${job.mid}`);
       this.log(
         `opencode reply: ${JSON.stringify({
@@ -54,11 +61,21 @@ export class Worker {
           latencyMs: reply.latencyMs,
         })}`,
       );
+      if (this.sendQueue) this.enqueueOutboxReply(job.mid, outboxId);
       return true;
     }
     await sleep(this.delayMs);
     this.log(`worker processed: ${job.mid}`);
     return false;
+  }
+
+  private enqueueOutboxReply(mid: string, outboxId: number): void {
+    Promise.resolve()
+      .then(() => this.sendQueue!.enqueue(outboxId))
+      .catch((err) => {
+        const message = err instanceof Error ? err.message : String(err);
+        this.log(`outbox enqueue failed: ${mid} ${message}`);
+      });
   }
 
   start(): void {
