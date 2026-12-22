@@ -8,6 +8,11 @@ import { Worker } from "./worker.js";
 import { OpenCodeClient } from "./opencode.js";
 import { MessengerClient } from "./messenger.js";
 import { OutboxSender } from "./sender.js";
+import { loadQueueConfig } from "./config.js";
+import { createRedisConnection, probeRedis } from "./redis.js";
+import { SendQueue } from "./send-queue.js";
+import { OutboxDelivery, SendWorker } from "./send-worker.js";
+import { Reconciler } from "./reconciler.js";
 
 const HOST = "127.0.0.1";
 const PORT = 3000;
@@ -32,6 +37,17 @@ if(!Number.isInteger(PORT) || PORT < 1 || PORT > 65535) {
   console.warn("warning: PORT must be in range from 1 to 65535");
   process.exit(1);
 }
+
+function readQueueConfig(): ReturnType<typeof loadQueueConfig> {
+  try {
+    return loadQueueConfig(process.env);
+  } catch (err) {
+    console.warn(`warning: ${err instanceof Error ? err.message : String(err)}`);
+    process.exit(1);
+  }
+}
+
+const queueConfig = readQueueConfig();
 
 const OPENCODE_URL = process.env.OPENCODE_URL;
 const client = OPENCODE_URL
@@ -65,6 +81,8 @@ if (OPENCODE_URL) {
 }
 
 const PAGE_ACCESS_TOKEN = process.env.PAGE_ACCESS_TOKEN;
+let stopMessaging: (() => Promise<void>) | undefined;
+
 if (!PAGE_ACCESS_TOKEN) {
   console.log("messenger: not configured, outbox sender disabled");
 } else {
@@ -73,19 +91,80 @@ if (!PAGE_ACCESS_TOKEN) {
     PAGE_ACCESS_TOKEN,
     { timeoutMs: Number(process.env.FB_TIMEOUT_MS ?? 15000) },
   );
-  const sender = new OutboxSender(store, messenger, {
-    pollMs: Number(process.env.OUTBOX_POLL_MS ?? 1000),
-    maxAttempts: Number(process.env.OUTBOX_MAX_ATTEMPTS ?? 3),
-    pageAccessToken: PAGE_ACCESS_TOKEN,
-    appSecret: APP_SECRET,
-  });
-  console.log("messenger sender enabled, pending outbox: " + store.countPendingOutbox());
-  sender.start();
-  const stopSender = () => {
-    void sender.stop().finally(() => process.exit(0));
+
+  if (!queueConfig.redisUrl) {
+    console.log("redis: not configured, poll sender active");
+    const sender = new OutboxSender(store, messenger, {
+      pollMs: Number(process.env.OUTBOX_POLL_MS ?? 1000),
+      maxAttempts: queueConfig.maxAttempts,
+      pageAccessToken: PAGE_ACCESS_TOKEN,
+      appSecret: APP_SECRET,
+    });
+    console.log("messenger sender enabled, pending outbox: " + store.countPendingOutbox());
+    sender.start();
+    stopMessaging = () => sender.stop();
+  } else {
+    const redisUrl = queueConfig.redisUrl;
+    const redis = createRedisConnection(redisUrl);
+    redis.on("error", (err: Error) => {
+      console.log(`redis error: ${err.message}`);
+    });
+    void probeRedis(redisUrl).then((result) => console.log(`redis reachable: ${result}`));
+
+    const sendQueue = new SendQueue({
+      connection: redis,
+      maxAttempts: queueConfig.maxAttempts,
+      backoffMs: queueConfig.backoffMs,
+    });
+    const delivery = new OutboxDelivery(store, messenger, {
+      maxAttempts: queueConfig.maxAttempts,
+      pageAccessToken: PAGE_ACCESS_TOKEN,
+      appSecret: APP_SECRET,
+    });
+    const sendWorker = new SendWorker(delivery, sendQueue, {
+      throttleMs: queueConfig.throttleMs,
+    });
+    sendWorker.start(redis);
+    const reconciler = new Reconciler(store, sendQueue, {
+      intervalMs: queueConfig.reconcileMs,
+    });
+    console.log("messenger sender: bullmq");
+    void sendQueue.resume().catch((err) => {
+      const message = err instanceof Error ? err.message : String(err);
+      console.log(`queue resume failed: ${message}`);
+    });
+    reconciler.start();
+
+    stopMessaging = async () => {
+      reconciler.stop();
+      const cleanup = async () => {
+        await sendWorker.stop();
+        await sendQueue.close();
+        await redis.quit();
+      };
+      await Promise.race([
+        cleanup().catch(() => {}),
+        new Promise<void>((resolve) => setTimeout(resolve, 1500)),
+      ]);
+      redis.disconnect();
+    };
+  }
+}
+
+if (stopMessaging) {
+  const stop = () => {
+    void stopMessaging!()
+      .catch((err) => {
+        console.log(
+          `messenger shutdown error: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      })
+      .finally(() => {
+        process.exit(0);
+      });
   };
-  process.on("SIGINT", stopSender);
-  process.on("SIGTERM", stopSender);
+  process.on("SIGINT", stop);
+  process.on("SIGTERM", stop);
 }
 
 // chung một function sendjson
