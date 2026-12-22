@@ -106,10 +106,11 @@ try {
       true,
       `accept ${mid}`,
     );
-    reopened.completeWithReply(mid, senderId, `reply ${mid}`);
+    const insertedId = reopened.completeWithReply(mid, senderId, `reply ${mid}`);
     const row = db
       .prepare("SELECT id FROM outbox WHERE mid = ?")
       .get(mid) as { id: number };
+    assert.equal(insertedId, row.id, `completeWithReply returns the outbox id for ${mid}`);
     return row.id;
   };
 
@@ -205,6 +206,39 @@ try {
     [],
     "no seeded outbox rows stay pending",
   );
+
+  now = seedBase + 50;
+  assert.equal(reopened.accept(message("o5", "hello", { senderId: "user-e", timestamp: 555 })), true);
+  const extraId = reopened.completeWithReply("o5", "user-e", "reply o5");
+  assert.deepEqual(
+    reopened.listPendingOutboxIds(),
+    [extraId],
+    "pending ids lists pending rows only",
+  );
+  const extraRow = reopened.getOutboxRow(extraId);
+  assert.equal(extraRow?.mid, "o5", "getOutboxRow returns the row");
+  assert.equal(extraRow?.sourceTimestamp, 555, "getOutboxRow joins source timestamp");
+  assert.equal(extraRow?.replyText, "reply o5", "getOutboxRow returns reply text");
+  assert.equal(reopened.getOutboxRow(999999), undefined, "missing outbox row returns undefined");
+
+  reopened.markOutboxExpired(extraId);
+  assert.deepEqual(reopened.listPendingOutboxIds(), [], "expired row leaves pending ids");
+  const failed = reopened.listFailedOutbox();
+  assert.deepEqual(
+    failed.map((row) => row.mid),
+    ["o2", "o3", "o4", "o5"],
+    "failed listing returns failed rows in id order",
+  );
+  assert.equal(failed.at(-1)?.lastError, "response_window_expired");
+
+  assert.equal(reopened.requeueOutbox(sentId), false, "requeue refuses a non-failed row");
+  assert.equal(reopened.requeueOutbox(999999), false, "requeue refuses a missing row");
+  assert.equal(reopened.requeueOutbox(extraId), true, "requeue resets a failed row");
+  const requeued = reopened.getOutboxRow(extraId);
+  assert.equal(requeued?.status, "pending", "requeued row is pending");
+  assert.equal(requeued?.attempts, 0, "requeued row resets attempts");
+  assert.equal(requeued?.lastError, null, "requeued row clears last_error");
+  assert.deepEqual(reopened.listPendingOutboxIds(), [extraId], "requeued row is pending again");
 
   db.close();
   console.log("store ok");
