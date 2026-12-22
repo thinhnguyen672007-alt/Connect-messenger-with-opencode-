@@ -240,6 +240,8 @@ async function main(): Promise<void> {
     await waitForFakeOpenCode(fakeOpenCode.getStderr);
     await waitForFakeGraph(fakeGraph.getStderr);
     await waitForHealth(srv.getStderr);
+    assert.match(srv.getStdout(), /redis: not configured, poll sender active/);
+    assert.match(srv.getStdout(), /messenger sender enabled/);
 
     assert.equal(await post(validSignature), 200, "POST must ACK");
 
