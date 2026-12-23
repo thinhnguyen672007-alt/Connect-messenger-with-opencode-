@@ -20,11 +20,12 @@ Step by step:
 4. OpenCode runs the task and returns the result.
 5. The server sends the result back to me through the Messenger Send API.
 
-Where it stands today: the full round trip works. The webhook verifies and parses incoming messages, duplicates are filtered out in SQLite, an in-memory queue plus worker feeds each message to OpenCode (one session per message, `build` agent), and an outbox sender delivers the reply through the Send API. Three parts switch on only when configured: without `OPENCODE_URL` the worker runs in stub mode, without `PAGE_ACCESS_TOKEN` replies stay `pending` in the outbox instead of being sent, and when `REDIS_URL` is set the outbound send path moves to Redis + BullMQ (otherwise the Phase 6 poll sender runs). Phase 7 is done; the next step is observability and config hardening (see Status).
+Where it stands today: the full round trip works. The webhook verifies and parses incoming messages, duplicates are filtered out in SQLite, an in-memory queue plus worker feeds each message to OpenCode (one session per message, `build` agent), and an outbox sender delivers the reply through the Send API. Three parts switch on only when configured: without `OPENCODE_URL` the worker runs in stub mode, without `PAGE_ACCESS_TOKEN` replies stay `pending` in the outbox instead of being sent, and when `REDIS_URL` is set the outbound send path moves to Redis + BullMQ (otherwise the Phase 6 poll sender runs). Phase 8 is done (JSON logs, config validation, `/ready`, trace by `mid`); the next step is exposing the server on a public HTTPS URL and wiring the Meta dashboard (see Status).
 
 ## Endpoints
 
-- `GET /health` -> `{ "status": "ok" }`
+- `GET /health` -> `{ "status": "ok" }` (liveness; always 200 while the process is up)
+- `GET /ready` -> readiness `{ ready, checks: { db, redis, sender } }`; 200 when SQLite is readable and Redis (if configured) answers, otherwise 503
 - `GET /webhook` -> Meta verify handshake (`hub.mode`, `hub.verify_token`, `hub.challenge`)
 - `POST /webhook` -> signature-verified event intake; ACKs 200 fast, or 503 when the queue is full so Meta redelivers
 
@@ -41,7 +42,7 @@ Where it stands today: the full round trip works. The webhook verifies and parse
 - [x] Dispatch to OpenCode over HTTP — per-message session with the `build` agent, reply stored in the outbox as `pending` in the same transaction that marks the message processed (enabled when `OPENCODE_URL` is set; otherwise the worker runs in stub mode)
 - [x] Reply to the user through the Messenger Send API — an outbox sender polls pending rows and delivers them (enabled when `PAGE_ACCESS_TOKEN` is set; long replies split at 1900 characters, errors classified retryable/permanent, a Graph 190 halts the sender without burning attempts)
 - [x] Redis + BullMQ for the outbound send path — retry with backoff and a dead-letter queue, SQLite stays the source of truth (`REDIS_URL` unset keeps the poll sender)
-- [ ] Observability and config hardening
+- [x] Observability and config hardening — JSON logs with secret redaction, startup env validation, `/health`, `/ready`, trace one `mid` from webhook to send
 - [ ] Public URL and Meta app dashboard setup (go live)
 - [ ] Dockerize the whole stack
 
@@ -72,15 +73,16 @@ npm run dev
 | `RECONCILE_MS` | no | Reconciler sweep interval for pending outbox rows (default 30000) |
 | `DB_PATH` | no | SQLite database file location |
 | `WORKER_DELAY_MS` | no | Worker pacing between jobs |
-| `PORT` | no | Not read from env yet; the server listens on `3000` |
+| `PORT` | no | Server listen port (default `3000`) |
+| `LOG_LEVEL` | no | JSON log level: `debug`, `info`, `warn`, `error` (default `info`) |
 
 ## Test
 
 ```bash
-npm test   # all suites: parser, config, redis, send-queue, db, store, queue, worker, reconciler, opencode, messenger, sender, send-worker
+npm test   # all suites: parser, config, logger, redis, readiness, send-queue, db, store, queue, worker, reconciler, opencode, messenger, sender, send-worker
 ```
 
-Checkpoint scripts (the Phase 7 ones need Redis on `127.0.0.1:6379`):
+Checkpoint scripts (the Phase 7–8 ones need Redis on `127.0.0.1:6379`):
 
 ```bash
 npx tsx scripts/replay-check.ts      # Phase 2 dedupe
@@ -90,6 +92,7 @@ npx tsx scripts/opencode-check.ts    # Phase 5 OpenCode dispatch
 npx tsx scripts/send-check.ts        # Phase 6 Send API, poll sender
 npx tsx scripts/bullmq-check.ts      # Phase 7 Send API, BullMQ sender + startup modes
 npx tsx scripts/p7-drills.ts         # Phase 7 drills 1-7
+npx tsx scripts/p8-check.ts          # Phase 8 JSON logs, trace by mid, readiness, redaction
 ```
 
 Smoke checks against a running server:
@@ -131,6 +134,14 @@ Honesty clause: at this scale BullMQ is a curriculum choice, not an engineering 
 | Redis down or flushed | pending rows stay `pending`, no poll fallback, reconciler drains after Redis returns |
 | Graph 190 | queue paused, no row changes, restart resumes after fixing `PAGE_ACCESS_TOKEN` |
 
+## Observability and config (Phase 8)
+
+- **JSON logs**: every server/module log is one JSON object per line with `ts`, `level`, `msg` and structured fields. `info`/`debug` go to stdout, `warn`/`error` to stderr; `LOG_LEVEL` filters output.
+- **Secret redaction**: `APP_SECRET`, `VERIFY_TOKEN`, `PAGE_ACCESS_TOKEN` and a Redis URL password are scrubbed from messages and fields. Sensitive keys (`token`, `secret`, `password`, `authorization`, …) are replaced with `[redacted]`, and generic `access_token=...` / `Bearer ...` patterns are masked too. `tokens` counts stay visible.
+- **Env validation at boot**: `loadConfig` validates `VERIFY_TOKEN` and `APP_SECRET` as required, bounds `PORT`, parses all numeric timeouts/attempts, validates HTTP/Redis URLs and `LOG_LEVEL`. Invalid config logs a JSON `config error` on stderr and exits 1.
+- **`/health`** is liveness (200 while the process runs). **`/ready`** checks SQLite (`store.size`) and, when a Redis connection is active, pings Redis with a short timeout; it returns 200 `ready` or 503 `not_ready` with `checks: { db, redis, sender }`. `redis` is `not_configured` in poll mode.
+- **Trace by mid**: `webhook accepted` / `webhook duplicate skipped`, `worker processed`, `opencode reply`, `outbox sent`, `outbox send failed` and `outbox expired` logs carry `mid` (and `outboxId` once the row exists), so one message can be followed end to end by `mid`. `scripts/p8-check.ts` asserts that trace, JSON validity, readiness and the absence of secret values in logs.
+
 ## Next phase
 
-Phase 8 hardens observability and config: JSON logs, startup env validation, `/health` and `/ready`, secret redaction, and tracing one `mid` from webhook to send.
+Phase 9 exposes the server on a public HTTPS URL (tunnel), registers the callback URL and verify token in the Meta dashboard, subscribes to `messages`, and checks a real Messenger message end to end.

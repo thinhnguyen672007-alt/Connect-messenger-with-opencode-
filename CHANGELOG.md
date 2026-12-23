@@ -4,6 +4,27 @@ A running log of what each phase of this learning project added. The README
 Status section tracks the same ground as a checklist; this file keeps the
 history in one place.
 
+## Phase 8 — Observability and config (done 2026-12-22)
+
+- `src/logger.ts`: single-line JSON logs (`ts`, `level`, `msg`, structured
+  fields); info/debug to stdout, warn/error to stderr; `LOG_LEVEL` filtering;
+  child loggers with base fields.
+- Secret redaction in the logger: configured secrets (app secret, verify token,
+  page token, Redis URL password) are scrubbed from messages and fields;
+  sensitive keys and `access_token=` / `Bearer` patterns are masked; Errors are
+  turned into scrubbed `{ name, message, stack }`.
+- `loadConfig` validates the full env at boot: required `VERIFY_TOKEN` and
+  `APP_SECRET`, `PORT` bounds, numeric timeouts/attempts, HTTP/Redis URLs and
+  `LOG_LEVEL`; invalid config exits 1 with a JSON `config error`.
+- `/ready` reports `{ ready, checks: { db, redis, sender } }`, pinging Redis
+  with a bounded timeout when configured; `/health` stays liveness-only.
+- Trace by `mid`: webhook accepted/duplicate, worker processed, opencode reply,
+  outbox sent/failed/expired carry `mid` (and `outboxId`) fields; server now
+  wires the BullMQ send queue into the inbound worker producer fast path.
+- `scripts/p8-check.ts`: end-to-end trace by mid, `/health` + `/ready`,
+  Redis-down `/ready` 503, invalid-config exit 1, and no secret values in logs.
+- Older checkpoint scripts updated to parse JSON webhook summary fields.
+
 ## Phase 7 — Redis + BullMQ outbound queue (done 2026-12-22)
 
 - When `REDIS_URL` is set, the outbound send path runs on Redis + BullMQ;
@@ -80,3 +101,5 @@ history in one place.
 - 2026-12-08: README gained the Phase 7 (Redis + BullMQ) next-phase note.
 - 2026-12-22: README Phase 7 section, env table, honesty clause and
   crash-behaviour table; `docs/p7-checklist.md` completed.
+- 2026-12-22: README Phase 8 section, `/ready`, `PORT`/`LOG_LEVEL` env;
+  `docs/p8-checklist.md` completed.
