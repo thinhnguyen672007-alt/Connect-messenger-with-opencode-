@@ -105,12 +105,12 @@ async function main(): Promise<void> {
 
   const firstOffset = stdout.length;
   assert.equal(await post(validSignature), 200, "first valid POST must ACK");
-  await waitForOutput(/webhook summary:.*enqueued: 1/, 5_000, firstOffset);
+  await waitForOutput(/webhook summary.*"enqueued":1/, 5_000, firstOffset);
   await waitForOutput(/worker processed: mid\.replay\.1/, 5_000, firstOffset);
 
   const replayOffset = stdout.length;
   assert.equal(await post(validSignature), 200, "duplicate POST must still ACK");
-  await waitForOutput(/webhook summary:.*skipped: 1/, 5_000, replayOffset);
+  await waitForOutput(/webhook summary.*"skipped":1/, 5_000, replayOffset);
 
   const processed = stdout.match(/worker processed: mid\.replay\.1/g)?.length ?? 0;
   assert.equal(processed, 1, `expected one worker processed log, saw ${processed}`);

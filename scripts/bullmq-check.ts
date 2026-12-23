@@ -244,7 +244,7 @@ async function main(): Promise<void> {
     FB_GRAPH_URL: FAKE_GRAPH_URL,
     REDIS_URL,
     OUTBOX_POLL_MS: "50",
-    RECONCILE_MS: "150",
+    RECONCILE_MS: "10000",
     SEND_BACKOFF_MS: "150",
     SEND_THROTTLE_MS: "1000",
   });
@@ -266,7 +266,12 @@ async function main(): Promise<void> {
     );
 
     assert.equal(await post(validSignature), 200, "POST must ACK");
+    const postAt = Date.now();
     await waitFor(async () => readOutbox(MID)?.status === "sent", "outbox sent via BullMQ", 15_000);
+    assert.ok(
+      Date.now() - postAt < 3000,
+      "producer fast-path enqueues without waiting for the 10s reconciler sweep",
+    );
     const sent = readOutbox(MID)!;
     assert.equal(sent.mid, MID);
     assert.equal(sent.recipient_id, SENDER_ID);

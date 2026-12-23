@@ -147,7 +147,7 @@ async function main(): Promise<void> {
 
     const replayOffset = srv.getStdout().length;
     assert.equal(await post(validSignature), 200, "replay POST must ACK");
-    await waitForOutput(srv.getStdout, srv.getStderr, /webhook summary:.*skipped: 2/, 10_000, replayOffset);
+    await waitForOutput(srv.getStdout, srv.getStderr, /webhook summary.*"skipped":2/, 10_000, replayOffset);
 
     await sleep(WORKER_DELAY_MS + 300);
     const newProcessed = srv.getStdout().slice(replayOffset).match(/worker processed:/g)?.length ?? 0;
