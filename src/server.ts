@@ -5,133 +5,128 @@ import { openDb } from "./db.js";
 import { SqliteStore } from "./store.js";
 import { MessageQueue } from "./queue.js";
 import { Worker } from "./worker.js";
+import type { OutboxEnqueuer } from "./worker.js";
 import { OpenCodeClient } from "./opencode.js";
 import { MessengerClient } from "./messenger.js";
 import { OutboxSender } from "./sender.js";
-import { loadQueueConfig } from "./config.js";
+import { loadConfig } from "./config.js";
+import type { Config } from "./config.js";
+import { createLogger } from "./logger.js";
+import type { LogFn } from "./logger.js";
 import { createRedisConnection, probeRedis } from "./redis.js";
 import { SendQueue } from "./send-queue.js";
 import { OutboxDelivery, SendWorker } from "./send-worker.js";
 import { Reconciler } from "./reconciler.js";
+import { checkReadiness } from "./readiness.js";
 
 const HOST = "127.0.0.1";
-const PORT = 3000;
 const MAX_BODY_BYTES = 1024 * 1024;
 const QUEUE_CAP = 1000;
-const WORKER_DELAY_MS = Number(process.env.WORKER_DELAY_MS ?? 0);
 
-const VERIFY_TOKEN = process.env.VERIFY_TOKEN;
-const APP_SECRET = process.env.APP_SECRET;
+const bootstrapLogger = createLogger();
 
-if (!VERIFY_TOKEN) {
-  console.warn("warning: VERIFY_TOKEN is not set, webhook verification will fail");
-  process.exit(1);
-}
-
-if(!APP_SECRET) {
-  console.warn("warning: APP_SECRET is not set, verification fail");
-  process.exit(1);
-}
-
-if(!Number.isInteger(PORT) || PORT < 1 || PORT > 65535) {
-  console.warn("warning: PORT must be in range from 1 to 65535");
-  process.exit(1);
-}
-
-function readQueueConfig(): ReturnType<typeof loadQueueConfig> {
+function readConfig(): Config {
   try {
-    return loadQueueConfig(process.env);
+    return loadConfig(process.env);
   } catch (err) {
-    console.warn(`warning: ${err instanceof Error ? err.message : String(err)}`);
+    bootstrapLogger.error(
+      `config error: ${err instanceof Error ? err.message : String(err)}`,
+    );
     process.exit(1);
   }
 }
 
-const queueConfig = readQueueConfig();
+const config = readConfig();
 
-const OPENCODE_URL = process.env.OPENCODE_URL;
-const client = OPENCODE_URL
-  ? new OpenCodeClient(OPENCODE_URL, {
-      timeoutMs: Number(process.env.OPENCODE_TIMEOUT_MS ?? 60000),
+function collectSecrets(): string[] {
+  const secrets = [config.appSecret, config.verifyToken];
+  if (config.pageAccessToken) secrets.push(config.pageAccessToken);
+  if (config.queue.redisUrl) {
+    try {
+      const password = new URL(config.queue.redisUrl).password;
+      if (password) secrets.push(decodeURIComponent(password));
+    } catch {
+      return secrets;
+    }
+  }
+  return secrets;
+}
+
+const logger = createLogger({ level: config.logLevel, secrets: collectSecrets() });
+const log: LogFn = (message, fields) => logger.info(message, fields);
+
+const client = config.opencodeUrl
+  ? new OpenCodeClient(config.opencodeUrl, {
+      timeoutMs: config.opencodeTimeoutMs,
     })
   : undefined;
 
-const db = openDb(process.env.DB_PATH ?? "./data.db");
+const db = openDb(config.dbPath);
 const store = new SqliteStore(db);
 const queue = new MessageQueue();
-const worker = new Worker(queue, { delayMs: WORKER_DELAY_MS, store, client });
-worker.start();
-console.log("accepted but unprocessed:", store.countUnprocessed());
 
-if (OPENCODE_URL) {
-  void (async () => {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 2000);
-    try {
-      await fetch(`${OPENCODE_URL}/session`, { signal: controller.signal });
-      console.log("opencode reachable: yes");
-    } catch {
-      console.log("opencode reachable: no");
-    } finally {
-      clearTimeout(timer);
-    }
-  })();
-} else {
-  console.log("opencode: not configured, worker in stub mode.");
-}
-
-const PAGE_ACCESS_TOKEN = process.env.PAGE_ACCESS_TOKEN;
+let redisConn: ReturnType<typeof createRedisConnection> | undefined;
+let senderMode: "disabled" | "poll" | "bullmq" = "disabled";
+let sendQueue: OutboxEnqueuer | undefined;
 let stopMessaging: (() => Promise<void>) | undefined;
 
-if (!PAGE_ACCESS_TOKEN) {
-  console.log("messenger: not configured, outbox sender disabled");
+if (!config.pageAccessToken) {
+  logger.info("messenger: not configured, outbox sender disabled");
 } else {
-  const messenger = new MessengerClient(
-    process.env.FB_GRAPH_URL ?? "https://graph.facebook.com/v21.0",
-    PAGE_ACCESS_TOKEN,
-    { timeoutMs: Number(process.env.FB_TIMEOUT_MS ?? 15000) },
-  );
+  const messenger = new MessengerClient(config.fbGraphUrl, config.pageAccessToken, {
+    timeoutMs: config.fbTimeoutMs,
+  });
 
-  if (!queueConfig.redisUrl) {
-    console.log("redis: not configured, poll sender active");
+  if (!config.queue.redisUrl) {
+    senderMode = "poll";
+    logger.info("redis: not configured, poll sender active");
     const sender = new OutboxSender(store, messenger, {
-      pollMs: Number(process.env.OUTBOX_POLL_MS ?? 1000),
-      maxAttempts: queueConfig.maxAttempts,
-      pageAccessToken: PAGE_ACCESS_TOKEN,
-      appSecret: APP_SECRET,
+      pollMs: config.outboxPollMs,
+      maxAttempts: config.queue.maxAttempts,
+      pageAccessToken: config.pageAccessToken,
+      appSecret: config.appSecret,
+      log,
     });
-    console.log("messenger sender enabled, pending outbox: " + store.countPendingOutbox());
+    logger.info(`messenger sender enabled, pending outbox: ${store.countPendingOutbox()}`);
     sender.start();
     stopMessaging = () => sender.stop();
   } else {
-    const redisUrl = queueConfig.redisUrl;
+    senderMode = "bullmq";
+    const redisUrl = config.queue.redisUrl;
     const redis = createRedisConnection(redisUrl);
+    redisConn = redis;
     redis.on("error", (err: Error) => {
-      console.log(`redis error: ${err.message}`);
+      logger.warn(`redis error: ${err.message}`, { error: err.message });
     });
-    void probeRedis(redisUrl).then((result) => console.log(`redis reachable: ${result}`));
+    void probeRedis(redisUrl).then((result) => {
+      logger.info(`redis reachable: ${result}`, { reachable: result === "yes" });
+    });
 
-    const sendQueue = new SendQueue({
+    const deliveryQueue = new SendQueue({
       connection: redis,
-      maxAttempts: queueConfig.maxAttempts,
-      backoffMs: queueConfig.backoffMs,
+      maxAttempts: config.queue.maxAttempts,
+      backoffMs: config.queue.backoffMs,
     });
+    sendQueue = deliveryQueue;
     const delivery = new OutboxDelivery(store, messenger, {
-      maxAttempts: queueConfig.maxAttempts,
-      pageAccessToken: PAGE_ACCESS_TOKEN,
-      appSecret: APP_SECRET,
+      maxAttempts: config.queue.maxAttempts,
+      pageAccessToken: config.pageAccessToken,
+      appSecret: config.appSecret,
+      log,
     });
-    const sendWorker = new SendWorker(delivery, sendQueue, {
-      throttleMs: queueConfig.throttleMs,
+    const sendWorker = new SendWorker(delivery, deliveryQueue, {
+      throttleMs: config.queue.throttleMs,
+      log,
     });
     sendWorker.start(redis);
-    const reconciler = new Reconciler(store, sendQueue, {
-      intervalMs: queueConfig.reconcileMs,
+    const reconciler = new Reconciler(store, deliveryQueue, {
+      intervalMs: config.queue.reconcileMs,
+      log,
     });
-    console.log("messenger sender: bullmq");
-    void sendQueue.resume().catch((err) => {
+    logger.info("messenger sender: bullmq");
+    void deliveryQueue.resume().catch((err) => {
       const message = err instanceof Error ? err.message : String(err);
-      console.log(`queue resume failed: ${message}`);
+      logger.warn(`queue resume failed: ${message}`, { error: message });
     });
     reconciler.start();
 
@@ -139,7 +134,7 @@ if (!PAGE_ACCESS_TOKEN) {
       reconciler.stop();
       const cleanup = async () => {
         await sendWorker.stop();
-        await sendQueue.close();
+        await deliveryQueue.close();
         await redis.quit();
       };
       await Promise.race([
@@ -151,13 +146,41 @@ if (!PAGE_ACCESS_TOKEN) {
   }
 }
 
+const inboundWorker = new Worker(queue, {
+  delayMs: config.workerDelayMs,
+  store,
+  client,
+  sendQueue,
+  log,
+});
+inboundWorker.start();
+logger.info(`accepted but unprocessed: ${store.countUnprocessed()}`, {
+  unprocessed: store.countUnprocessed(),
+});
+
+if (config.opencodeUrl) {
+  void (async () => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 2000);
+    try {
+      await fetch(`${config.opencodeUrl}/session`, { signal: controller.signal });
+      logger.info("opencode reachable: yes", { reachable: true });
+    } catch {
+      logger.info("opencode reachable: no", { reachable: false });
+    } finally {
+      clearTimeout(timer);
+    }
+  })();
+} else {
+  logger.info("opencode: not configured, worker in stub mode.");
+}
+
 if (stopMessaging) {
   const stop = () => {
     void stopMessaging!()
       .catch((err) => {
-        console.log(
-          `messenger shutdown error: ${err instanceof Error ? err.message : String(err)}`,
-        );
+        const message = err instanceof Error ? err.message : String(err);
+        logger.error(`messenger shutdown error: ${message}`, { error: message });
       })
       .finally(() => {
         process.exit(0);
@@ -167,11 +190,10 @@ if (stopMessaging) {
   process.on("SIGTERM", stop);
 }
 
-// chung một function sendjson
 function sendJson(res: http.ServerResponse, status: number, body: unknown): void {
-  res.writeHead(status, {"Content-Type" : "application/json; charset=utf-8"});
+  res.writeHead(status, { "Content-Type": "application/json; charset=utf-8" });
   res.end(JSON.stringify(body));
-  }
+}
 
 function readRawBody(req: http.IncomingMessage, maxBytes: number): Promise<Buffer> {
   return new Promise<Buffer>((resolve, reject) => {
@@ -180,7 +202,7 @@ function readRawBody(req: http.IncomingMessage, maxBytes: number): Promise<Buffe
 
     req.on("data", (chunk: Buffer) => {
       size += chunk.length;
-      if(size > maxBytes) {
+      if (size > maxBytes) {
         reject(new Error("BODY TOO LARGE"));
         req.destroy();
         return;
@@ -189,26 +211,24 @@ function readRawBody(req: http.IncomingMessage, maxBytes: number): Promise<Buffe
     });
     req.on("end", () => resolve(Buffer.concat(chunks)));
     req.on("error", reject);
-  })
+  });
 }
 
-// Verify chữ ký meta 
 function verifySignature(rawBody: Buffer, header: string | undefined, secret: string): boolean {
-  if(!header?.startsWith("sha256=")) {
+  if (!header?.startsWith("sha256=")) {
     return false;
   }
 
-  const received = Buffer.from(header.slice("sha256=".length), "hex"); // chữ ký nhận từ meta gửi về 
-  const expected = crypto.createHmac("sha256", secret).update(rawBody).digest();// chữ ký kỳ vọng tạo ra trwuocs 
+  const received = Buffer.from(header.slice("sha256=".length), "hex");
+  const expected = crypto.createHmac("sha256", secret).update(rawBody).digest();
 
-  if(received.length != expected.length) {
+  if (received.length != expected.length) {
     return false;
   }
 
-  return crypto.timingSafeEqual(received, expected); // so sánh giá trị 
+  return crypto.timingSafeEqual(received, expected);
 }
 
-// PHẦN 5: handler async + try/catch để await readRawBody và bắt lỗi chung
 const server = http.createServer(async (req, res) => {
   try {
     const method = req.method ?? "GET";
@@ -220,12 +240,18 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
+    if (method === "GET" && pathname === "/ready") {
+      const readiness = await checkReadiness(store, redisConn, { sender: senderMode });
+      sendJson(res, readiness.ready ? 200 : 503, readiness);
+      return;
+    }
+
     if (method === "GET" && pathname === "/webhook") {
       const mode = url.searchParams.get("hub.mode");
       const token = url.searchParams.get("hub.verify_token");
       const challenge = url.searchParams.get("hub.challenge");
 
-      if (mode === "subscribe" && token === VERIFY_TOKEN && challenge !== null) {
+      if (mode === "subscribe" && token === config.verifyToken && challenge !== null) {
         res.writeHead(200, { "Content-Type": "text/plain; charset=utf-8" });
         res.end(challenge);
         return;
@@ -235,13 +261,13 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
-    // PHẦN 6: POST /webhook - đọc raw body, verify chữ ký, parse JSON, ACK 200
     if (method === "POST" && pathname === "/webhook") {
       const rawBody = await readRawBody(req, MAX_BODY_BYTES);
       const sigHeader = req.headers["x-hub-signature-256"];
       const signature = Array.isArray(sigHeader) ? sigHeader[0] : sigHeader;
 
-      if (!verifySignature(rawBody, signature, APP_SECRET)) {
+      if (!verifySignature(rawBody, signature, config.appSecret)) {
+        logger.warn("webhook signature rejected", { path: pathname });
         sendJson(res, 403, { error: "Forbidden" });
         return;
       }
@@ -250,6 +276,7 @@ const server = http.createServer(async (req, res) => {
       try {
         payload = JSON.parse(rawBody.toString("utf8"));
       } catch {
+        logger.warn("webhook invalid json", { path: pathname });
         sendJson(res, 400, { error: "Invalid JSON" });
         return;
       }
@@ -267,29 +294,39 @@ const server = http.createServer(async (req, res) => {
 
         if (queue.size >= QUEUE_CAP) {
           dropped++;
-          console.log("queue full, not marked:", message.mid);
+          logger.warn(`queue full, not marked: ${message.mid}`, {
+            mid: message.mid,
+            queueSize: queue.size,
+          });
           continue;
         }
 
         let fresh: boolean;
         try {
           fresh = store.accept(message);
-        } catch {
+        } catch (err) {
           storageFailed = true;
+          logger.error("webhook storage failed", { mid: message.mid, error: err });
           break;
         }
 
         if (!fresh) {
           skipped++;
+          logger.info("webhook duplicate skipped", { mid: message.mid });
           continue;
         }
 
         queue.enqueue({ ...message, receivedAt: Date.now() });
         enqueued++;
-        worker.kick();
+        logger.info("webhook accepted", {
+          mid: message.mid,
+          senderId: message.senderId,
+          pageId: message.pageId,
+        });
+        inboundWorker.kick();
       }
 
-      console.log("webhook summary:", {
+      logger.info("webhook summary", {
         received: messages.length,
         enqueued,
         skipped,
@@ -315,14 +352,17 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
-    console.error("request error:", err);
+    logger.error("request error", {
+      method: req.method,
+      path: req.url?.split("?")[0],
+      error: err,
+    });
     if (!res.headersSent) {
       sendJson(res, 500, { error: "Internal Server Error" });
     }
   }
 });
 
-
-server.listen(PORT, HOST, () => {
-  console.log(`listening on http://${HOST}:${PORT}`);
+server.listen(config.port, HOST, () => {
+  logger.info(`listening on http://${HOST}:${config.port}`);
 });
