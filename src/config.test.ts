@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { loadQueueConfig } from "./config.js";
+import { loadConfig, loadQueueConfig } from "./config.js";
 
 function captureError(env: NodeJS.ProcessEnv, pattern: RegExp): void {
   let threw = false;
@@ -11,6 +11,18 @@ function captureError(env: NodeJS.ProcessEnv, pattern: RegExp): void {
     assert.match(err.message, pattern);
   }
   assert.ok(threw, "expected loadQueueConfig to throw");
+}
+
+function captureConfigError(env: NodeJS.ProcessEnv, pattern: RegExp): void {
+  let threw = false;
+  try {
+    loadConfig(env);
+  } catch (err) {
+    threw = true;
+    assert.ok(err instanceof Error, "throws Error");
+    assert.match(err.message, pattern);
+  }
+  assert.ok(threw, "expected loadConfig to throw");
 }
 
 assert.deepEqual(loadQueueConfig({}), {
@@ -61,5 +73,107 @@ captureError({ SEND_BACKOFF_MS: "0" }, /SEND_BACKOFF_MS/);
 captureError({ SEND_THROTTLE_MS: "-1" }, /SEND_THROTTLE_MS/);
 captureError({ RECONCILE_MS: "1.5" }, /RECONCILE_MS/);
 captureError({ OUTBOX_MAX_ATTEMPTS: "99999999999999999999" }, /OUTBOX_MAX_ATTEMPTS/);
+
+const baseEnv = { VERIFY_TOKEN: "verify-1", APP_SECRET: "secret-1" };
+
+assert.deepEqual(loadConfig(baseEnv), {
+  port: 3000,
+  verifyToken: "verify-1",
+  appSecret: "secret-1",
+  opencodeUrl: undefined,
+  opencodeTimeoutMs: 60000,
+  pageAccessToken: undefined,
+  fbGraphUrl: "https://graph.facebook.com/v21.0",
+  fbTimeoutMs: 15000,
+  outboxPollMs: 1000,
+  dbPath: "./data.db",
+  workerDelayMs: 0,
+  logLevel: "info",
+  queue: {
+    redisUrl: undefined,
+    backoffMs: 5000,
+    throttleMs: 60000,
+    reconcileMs: 30000,
+    maxAttempts: 3,
+  },
+});
+
+assert.deepEqual(
+  loadConfig({
+    ...baseEnv,
+    PORT: "3100",
+    OPENCODE_URL: "http://127.0.0.1:4096/",
+    OPENCODE_TIMEOUT_MS: "1234",
+    PAGE_ACCESS_TOKEN: "page-token",
+    FB_GRAPH_URL: "http://127.0.0.1:4098/",
+    FB_TIMEOUT_MS: "2222",
+    OUTBOX_POLL_MS: "250",
+    DB_PATH: "/tmp/test.db",
+    WORKER_DELAY_MS: "25",
+    LOG_LEVEL: "DEBUG",
+    REDIS_URL: "redis://127.0.0.1:6379/2",
+    SEND_BACKOFF_MS: "100",
+    SEND_THROTTLE_MS: "200",
+    RECONCILE_MS: "300",
+    OUTBOX_MAX_ATTEMPTS: "4",
+  }),
+  {
+    port: 3100,
+    verifyToken: "verify-1",
+    appSecret: "secret-1",
+    opencodeUrl: "http://127.0.0.1:4096",
+    opencodeTimeoutMs: 1234,
+    pageAccessToken: "page-token",
+    fbGraphUrl: "http://127.0.0.1:4098",
+    fbTimeoutMs: 2222,
+    outboxPollMs: 250,
+    dbPath: "/tmp/test.db",
+    workerDelayMs: 25,
+    logLevel: "debug",
+    queue: {
+      redisUrl: "redis://127.0.0.1:6379/2",
+      backoffMs: 100,
+      throttleMs: 200,
+      reconcileMs: 300,
+      maxAttempts: 4,
+    },
+  },
+);
+
+const emptyOptional = loadConfig({
+  ...baseEnv,
+  PAGE_ACCESS_TOKEN: "",
+  OPENCODE_URL: "",
+  FB_GRAPH_URL: "",
+  LOG_LEVEL: "",
+  DB_PATH: "   ",
+  WORKER_DELAY_MS: "",
+  PORT: "",
+});
+assert.equal(emptyOptional.pageAccessToken, undefined);
+assert.equal(emptyOptional.opencodeUrl, undefined);
+assert.equal(emptyOptional.fbGraphUrl, "https://graph.facebook.com/v21.0");
+assert.equal(emptyOptional.logLevel, "info");
+assert.equal(emptyOptional.dbPath, "./data.db");
+assert.equal(emptyOptional.workerDelayMs, 0);
+assert.equal(emptyOptional.port, 3000);
+
+captureConfigError({ APP_SECRET: "secret-1" }, /VERIFY_TOKEN/);
+captureConfigError({ VERIFY_TOKEN: "   ", APP_SECRET: "secret-1" }, /VERIFY_TOKEN/);
+captureConfigError({ VERIFY_TOKEN: "verify-1" }, /APP_SECRET/);
+captureConfigError({ ...baseEnv, PORT: "abc" }, /PORT/);
+captureConfigError({ ...baseEnv, PORT: "0" }, /PORT/);
+captureConfigError({ ...baseEnv, PORT: "70000" }, /PORT/);
+captureConfigError({ ...baseEnv, OPENCODE_URL: "ftp://127.0.0.1" }, /OPENCODE_URL/);
+captureConfigError({ ...baseEnv, OPENCODE_URL: "not a url" }, /OPENCODE_URL/);
+captureConfigError({ ...baseEnv, FB_GRAPH_URL: "not a url" }, /FB_GRAPH_URL/);
+captureConfigError({ ...baseEnv, OPENCODE_TIMEOUT_MS: "abc" }, /OPENCODE_TIMEOUT_MS/);
+captureConfigError({ ...baseEnv, FB_TIMEOUT_MS: "0" }, /FB_TIMEOUT_MS/);
+captureConfigError({ ...baseEnv, OUTBOX_POLL_MS: "-1" }, /OUTBOX_POLL_MS/);
+captureConfigError({ ...baseEnv, WORKER_DELAY_MS: "1.5" }, /WORKER_DELAY_MS/);
+captureConfigError({ ...baseEnv, WORKER_DELAY_MS: "-1" }, /WORKER_DELAY_MS/);
+captureConfigError({ ...baseEnv, LOG_LEVEL: "verbose" }, /LOG_LEVEL/);
+captureConfigError({ ...baseEnv, REDIS_URL: "http://127.0.0.1:6379" }, /REDIS_URL/);
+captureConfigError({ ...baseEnv, OUTBOX_MAX_ATTEMPTS: "x" }, /OUTBOX_MAX_ATTEMPTS/);
 
 console.log("config ok");
