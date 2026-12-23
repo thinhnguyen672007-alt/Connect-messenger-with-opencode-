@@ -2,11 +2,26 @@ import { Redis } from "ioredis";
 
 export type RedisProbeResult = "yes" | "no";
 
+export type RedisPingLike = {
+  status: string;
+  ping(): Promise<unknown>;
+};
+
 export function createRedisConnection(url: string): Redis {
   return new Redis(url, {
     maxRetriesPerRequest: null,
     enableReadyCheck: false,
   });
+}
+
+export async function pingRedis(conn: RedisPingLike, timeoutMs = 500): Promise<boolean> {
+  if (conn.status !== "ready") return false;
+  try {
+    await withTimeout(conn.ping(), timeoutMs);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
