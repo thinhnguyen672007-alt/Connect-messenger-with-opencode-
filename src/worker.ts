@@ -1,4 +1,5 @@
 import { setTimeout as sleep } from "node:timers/promises";
+import type { LogFn } from "./logger.js";
 import type { MessageQueue, QueuedMessage } from "./queue.js";
 import type { SqliteStore } from "./store.js";
 import type { OpenCodeClient } from "./opencode.js";
@@ -9,7 +10,7 @@ export type OutboxEnqueuer = {
 
 export type WorkerOptions = {
   delayMs?: number;
-  log?: (message: string) => void;
+  log?: LogFn;
   process?: (job: QueuedMessage) => void | Promise<void>;
   store?: SqliteStore;
   client?: OpenCodeClient;
@@ -19,7 +20,7 @@ export type WorkerOptions = {
 export class Worker {
   private readonly queue: MessageQueue;
   private readonly delayMs: number;
-  private readonly log: (message: string) => void;
+  private readonly log: LogFn;
   private readonly process?: (job: QueuedMessage) => void | Promise<void>;
   private readonly store?: SqliteStore;
   private readonly client?: OpenCodeClient;
@@ -51,7 +52,7 @@ export class Worker {
     if (this.client) {
       const reply = await this.client.generateReply(job.text);
       const outboxId = this.store!.completeWithReply(job.mid, job.senderId, reply.replyText);
-      this.log(`worker processed: ${job.mid}`);
+      this.log(`worker processed: ${job.mid}`, { mid: job.mid, outboxId });
       this.log(
         `opencode reply: ${JSON.stringify({
           mid: job.mid,
@@ -60,12 +61,20 @@ export class Worker {
           tokens: reply.tokens,
           latencyMs: reply.latencyMs,
         })}`,
+        {
+          mid: job.mid,
+          outboxId,
+          sessionId: reply.sessionId,
+          finish: reply.finish,
+          tokens: reply.tokens,
+          latencyMs: reply.latencyMs,
+        },
       );
       if (this.sendQueue) this.enqueueOutboxReply(job.mid, outboxId);
       return true;
     }
     await sleep(this.delayMs);
-    this.log(`worker processed: ${job.mid}`);
+    this.log(`worker processed: ${job.mid}`, { mid: job.mid });
     return false;
   }
 
@@ -74,7 +83,7 @@ export class Worker {
       .then(() => this.sendQueue!.enqueue(outboxId))
       .catch((err) => {
         const message = err instanceof Error ? err.message : String(err);
-        this.log(`outbox enqueue failed: ${mid} ${message}`);
+        this.log(`outbox enqueue failed: ${mid} ${message}`, { mid, outboxId, error: message });
       });
   }
 
@@ -108,7 +117,7 @@ export class Worker {
         if (!completed) this.store?.markProcessed(job.mid);
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
-        this.log(`worker failed: ${job.mid} ${message}`);
+        this.log(`worker failed: ${job.mid} ${message}`, { mid: job.mid, error: message });
       } finally {
         this.inFlight = false;
       }

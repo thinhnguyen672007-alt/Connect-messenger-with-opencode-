@@ -1,3 +1,4 @@
+import type { LogFn } from "./logger.js";
 import { MessengerError, type MessengerClient } from "./messenger.js";
 import type { OutboxRow, SqliteStore } from "./store.js";
 
@@ -10,7 +11,7 @@ export type OutboxSenderOptions = {
   pollMs?: number;
   maxAttempts?: number;
   batchSize?: number;
-  log?: (message: string) => void;
+  log?: LogFn;
   now?: () => number;
   pageAccessToken?: string;
   appSecret?: string;
@@ -24,7 +25,7 @@ export class OutboxSender {
   private readonly pollMs: number;
   private readonly maxAttempts: number;
   private readonly batchSize: number;
-  private readonly log: (message: string) => void;
+  private readonly log: LogFn;
   private readonly now: () => number;
   private readonly pageAccessToken?: string;
   private readonly appSecret?: string;
@@ -101,7 +102,10 @@ export class OutboxSender {
 
       if (row.sourceTimestamp === null || this.now() > row.sourceTimestamp + WINDOW_MS) {
         this.store.markOutboxExpired(row.id);
-        this.log(`outbox expired: ${row.mid} response window closed`);
+        this.log(`outbox expired: ${row.mid} response window closed`, {
+          mid: row.mid,
+          outboxId: row.id,
+        });
         continue;
       }
 
@@ -109,6 +113,7 @@ export class OutboxSender {
       try {
         const result = await this.client.sendText(row.recipientId, row.replyText);
         this.store.markOutboxSent(row.id);
+        const latencyMs = this.now() - startedAt;
         this.log(
           `outbox sent: ${JSON.stringify({
             id: row.id,
@@ -116,8 +121,15 @@ export class OutboxSender {
             recipientId: row.recipientId,
             messageIds: result.messageIds,
             chunks: result.chunks,
-            latencyMs: this.now() - startedAt,
+            latencyMs,
           })}`,
+          {
+            mid: row.mid,
+            outboxId: row.id,
+            recipientId: row.recipientId,
+            chunks: result.chunks,
+            latencyMs,
+          },
         );
       } catch (err) {
         const error =
@@ -130,7 +142,7 @@ export class OutboxSender {
 
         if (error.bucket === "fatal") {
           this.breakerTripped = true;
-          this.log(BREAKER_LOG);
+          this.log(BREAKER_LOG, { graphCode: 190 });
           return;
         }
 
@@ -167,6 +179,13 @@ export class OutboxSender {
         status: result.status,
         error,
       })}`,
+      {
+        mid: row.mid,
+        outboxId: row.id,
+        attempts: result.attempts,
+        status: result.status,
+        error,
+      },
     );
   }
 }

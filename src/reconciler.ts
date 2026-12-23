@@ -1,3 +1,4 @@
+import type { LogFn } from "./logger.js";
 import type { SqliteStore } from "./store.js";
 
 export type DeliveryQueue = {
@@ -6,14 +7,14 @@ export type DeliveryQueue = {
 
 export type ReconcilerOptions = {
   intervalMs?: number;
-  log?: (message: string) => void;
+  log?: LogFn;
 };
 
 export class Reconciler {
   private readonly store: SqliteStore;
   private readonly queue: DeliveryQueue;
   private readonly intervalMs: number;
-  private readonly log: (message: string) => void;
+  private readonly log: LogFn;
 
   private timer?: NodeJS.Timeout;
   private current: Promise<void> | null = null;
@@ -49,12 +50,16 @@ export class Reconciler {
       } catch (err) {
         failed += 1;
         const message = err instanceof Error ? err.message : String(err);
-        this.log(`reconcile enqueue failed: ${id} ${message}`);
+        this.log(`reconcile enqueue failed: ${id} ${message}`, { outboxId: id, error: message });
       }
     }
 
     if (enqueued > 0 || failed > 0) {
-      this.log(`reconcile sweep: pending=${ids.length} enqueued=${enqueued} failed=${failed}`);
+      this.log(`reconcile sweep: pending=${ids.length} enqueued=${enqueued} failed=${failed}`, {
+        pending: ids.length,
+        enqueued,
+        failed,
+      });
     }
   }
 

@@ -1,5 +1,6 @@
 import { Worker as BullWorker } from "bullmq";
 import type { ConnectionOptions, WorkerOptions } from "bullmq";
+import type { LogFn } from "./logger.js";
 import { MessengerError } from "./messenger.js";
 import type { MessengerClient } from "./messenger.js";
 import { isSendJobData, SEND_QUEUE_NAME } from "./send-queue.js";
@@ -19,7 +20,7 @@ export type DeliveryDecision =
 
 export type OutboxDeliveryOptions = {
   maxAttempts?: number;
-  log?: (message: string) => void;
+  log?: LogFn;
   now?: () => number;
   pageAccessToken?: string;
   appSecret?: string;
@@ -29,7 +30,7 @@ export class OutboxDelivery {
   private readonly store: SqliteStore;
   private readonly client: DeliveryClient;
   private readonly maxAttempts: number;
-  private readonly log: (message: string) => void;
+  private readonly log: LogFn;
   private readonly now: () => number;
   private readonly pageAccessToken?: string;
   private readonly appSecret?: string;
@@ -70,7 +71,10 @@ export class OutboxDelivery {
 
     if (row.sourceTimestamp === null || this.now() > row.sourceTimestamp + WINDOW_MS) {
       this.store.markOutboxExpired(row.id);
-      this.log(`outbox expired: ${row.mid} response window closed`);
+      this.log(`outbox expired: ${row.mid} response window closed`, {
+        mid: row.mid,
+        outboxId: row.id,
+      });
       return { action: "complete" };
     }
 
@@ -78,6 +82,7 @@ export class OutboxDelivery {
     try {
       const result = await this.client.sendText(row.recipientId, row.replyText);
       this.store.markOutboxSent(row.id);
+      const latencyMs = this.now() - startedAt;
       this.log(
         `outbox sent: ${JSON.stringify({
           id: row.id,
@@ -85,8 +90,15 @@ export class OutboxDelivery {
           recipientId: row.recipientId,
           messageIds: result.messageIds,
           chunks: result.chunks,
-          latencyMs: this.now() - startedAt,
+          latencyMs,
         })}`,
+        {
+          mid: row.mid,
+          outboxId: row.id,
+          recipientId: row.recipientId,
+          chunks: result.chunks,
+          latencyMs,
+        },
       );
       return { action: "complete" };
     } catch (err) {
@@ -99,7 +111,7 @@ export class OutboxDelivery {
             );
 
       if (error.bucket === "fatal") {
-        this.log(BREAKER_LOG);
+        this.log(BREAKER_LOG, { graphCode: 190 });
         return { action: "fatal", error: error.lastError };
       }
 
@@ -136,6 +148,13 @@ export class OutboxDelivery {
         status: result.status,
         error,
       })}`,
+      {
+        mid: row.mid,
+        outboxId: row.id,
+        attempts: result.attempts,
+        status: result.status,
+        error,
+      },
     );
   }
 }
@@ -147,14 +166,14 @@ export type SendQueueControl = {
 
 export type SendWorkerOptions = {
   throttleMs?: number;
-  log?: (message: string) => void;
+  log?: LogFn;
 };
 
 export class SendWorker {
   private readonly delivery: OutboxDelivery;
   private readonly queue: SendQueueControl;
   private readonly throttleMs: number;
-  private readonly log: (message: string) => void;
+  private readonly log: LogFn;
 
   private resumeTimer?: NodeJS.Timeout;
   private bull?: BullWorker;
@@ -197,7 +216,7 @@ export class SendWorker {
       this.resumeTimer = undefined;
       void this.queue.resume().catch((err) => {
         const message = err instanceof Error ? err.message : String(err);
-        this.log(`queue resume failed: ${message}`);
+        this.log(`queue resume failed: ${message}`, { error: message });
       });
     }, this.throttleMs);
     this.resumeTimer.unref?.();
@@ -227,7 +246,7 @@ export class SendWorker {
     );
     this.bull.on("error", (err) => {
       const message = err instanceof Error ? err.message : String(err);
-      this.log(`send worker error: ${message}`);
+      this.log(`send worker error: ${message}`, { error: message });
     });
   }
 
