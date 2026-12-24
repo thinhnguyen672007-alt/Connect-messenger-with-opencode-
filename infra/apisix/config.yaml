@@ -1,0 +1,15 @@
+apisix:
+  node_listen: 9080
+  enable_http2: true
+  enable_admin: false
+
+deployment:
+  role: data_plane
+  role_data_plane:
+    config_provider: yaml
+
+nginx_config:
+  client_max_body_size: "2m"
+  http:
+    access_log_format: '{"ts":"$time_iso8601","gateway":"apisix","requestId":"$request_id","status":$status,"path":"$uri","method":"$request_method","upstream":"$upstream_addr"}'
+    access_log_format_escape: json

@@ -1,0 +1,9 @@
+services:
+  apisix:
+    image: apache/apisix:3.20.0-debian
+    container_name: messenger-apisix
+    network_mode: host
+    restart: unless-stopped
+    volumes:
+      - ./infra/apisix/config.yaml:/usr/local/apisix/conf/config.yaml:ro,Z
+      - ./infra/apisix/apisix.yaml:/usr/local/apisix/conf/apisix.yaml:ro,Z

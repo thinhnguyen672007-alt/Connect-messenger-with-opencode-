@@ -1,0 +1,58 @@
+routes:
+  - id: messenger-health
+    uri: /health
+    methods: [GET, HEAD]
+    upstream:
+      type: roundrobin
+      nodes:
+        "127.0.0.1:3000": 1
+    plugins:
+      request-id:
+        header_name: X-Request-Id
+        include_in_response: true
+      limit-req:
+        rate: 50
+        burst: 100
+        nodelay: true
+        key_type: var
+        key: remote_addr
+        rejected_code: 429
+
+  - id: messenger-ready
+    uri: /ready
+    methods: [GET, HEAD]
+    upstream:
+      type: roundrobin
+      nodes:
+        "127.0.0.1:3000": 1
+    plugins:
+      request-id:
+        header_name: X-Request-Id
+        include_in_response: true
+      limit-req:
+        rate: 50
+        burst: 100
+        nodelay: true
+        key_type: var
+        key: remote_addr
+        rejected_code: 429
+
+  - id: messenger-webhook
+    uri: /webhook
+    methods: [GET, POST]
+    upstream:
+      type: roundrobin
+      nodes:
+        "127.0.0.1:3000": 1
+    plugins:
+      request-id:
+        header_name: X-Request-Id
+        include_in_response: true
+      limit-req:
+        rate: 20
+        burst: 40
+        nodelay: true
+        key_type: var
+        key: remote_addr
+        rejected_code: 429
+#END
