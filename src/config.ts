@@ -10,6 +10,7 @@ export type QueueConfig = {
 };
 
 export type Config = {
+  host: string;
   port: number;
   verifyToken: string;
   appSecret: string;
@@ -33,6 +34,7 @@ const QUEUE_DEFAULTS = {
 };
 
 const DEFAULTS = {
+  host: "127.0.0.1",
   port: 3000,
   opencodeTimeoutMs: 60000,
   fbGraphUrl: "https://graph.facebook.com/v21.0",
@@ -77,6 +79,15 @@ function parseRequiredString(raw: string | undefined, name: string): string {
 function parseOptionalString(raw: string | undefined): string | undefined {
   if (raw === undefined || raw.trim() === "") return undefined;
   return raw;
+}
+
+function parseHost(raw: string | undefined): string {
+  if (raw === undefined || raw === "") return DEFAULTS.host;
+  const value = raw.trim();
+  if (!value || /\s/.test(value)) {
+    throw new Error("HOST must be a hostname or IP without spaces");
+  }
+  return value;
 }
 
 function parseRedisUrl(raw: string | undefined): string | undefined {
@@ -139,6 +150,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const dbPath = env.DB_PATH === undefined || env.DB_PATH.trim() === "" ? DEFAULTS.dbPath : env.DB_PATH;
 
   return {
+    host: parseHost(env.HOST),
     port,
     verifyToken: parseRequiredString(env.VERIFY_TOKEN, "VERIFY_TOKEN"),
     appSecret: parseRequiredString(env.APP_SECRET, "APP_SECRET"),

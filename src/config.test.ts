@@ -77,6 +77,7 @@ captureError({ OUTBOX_MAX_ATTEMPTS: "99999999999999999999" }, /OUTBOX_MAX_ATTEMP
 const baseEnv = { VERIFY_TOKEN: "verify-1", APP_SECRET: "secret-1" };
 
 assert.deepEqual(loadConfig(baseEnv), {
+  host: "127.0.0.1",
   port: 3000,
   verifyToken: "verify-1",
   appSecret: "secret-1",
@@ -101,6 +102,7 @@ assert.deepEqual(loadConfig(baseEnv), {
 assert.deepEqual(
   loadConfig({
     ...baseEnv,
+    HOST: "0.0.0.0",
     PORT: "3100",
     OPENCODE_URL: "http://127.0.0.1:4096/",
     OPENCODE_TIMEOUT_MS: "1234",
@@ -118,6 +120,7 @@ assert.deepEqual(
     OUTBOX_MAX_ATTEMPTS: "4",
   }),
   {
+    host: "0.0.0.0",
     port: 3100,
     verifyToken: "verify-1",
     appSecret: "secret-1",
@@ -149,7 +152,9 @@ const emptyOptional = loadConfig({
   DB_PATH: "   ",
   WORKER_DELAY_MS: "",
   PORT: "",
+  HOST: "",
 });
+assert.equal(emptyOptional.host, "127.0.0.1");
 assert.equal(emptyOptional.pageAccessToken, undefined);
 assert.equal(emptyOptional.opencodeUrl, undefined);
 assert.equal(emptyOptional.fbGraphUrl, "https://graph.facebook.com/v21.0");
@@ -164,6 +169,7 @@ captureConfigError({ VERIFY_TOKEN: "verify-1" }, /APP_SECRET/);
 captureConfigError({ ...baseEnv, PORT: "abc" }, /PORT/);
 captureConfigError({ ...baseEnv, PORT: "0" }, /PORT/);
 captureConfigError({ ...baseEnv, PORT: "70000" }, /PORT/);
+captureConfigError({ ...baseEnv, HOST: "bad host" }, /HOST/);
 captureConfigError({ ...baseEnv, OPENCODE_URL: "ftp://127.0.0.1" }, /OPENCODE_URL/);
 captureConfigError({ ...baseEnv, OPENCODE_URL: "not a url" }, /OPENCODE_URL/);
 captureConfigError({ ...baseEnv, FB_GRAPH_URL: "not a url" }, /FB_GRAPH_URL/);
