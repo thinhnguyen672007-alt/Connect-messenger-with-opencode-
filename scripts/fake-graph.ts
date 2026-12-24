@@ -1,7 +1,7 @@
 import { createServer } from "node:http";
 import type { IncomingMessage, ServerResponse } from "node:http";
 
-const HOST = "127.0.0.1";
+const HOST = process.env.FAKE_HOST ?? "127.0.0.1";
 const PORT = Number(process.env.FAKE_GRAPH_PORT ?? 4098);
 
 type GraphRequest = {
