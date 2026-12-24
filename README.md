@@ -44,7 +44,7 @@ Where it stands today: the full round trip works. The webhook verifies and parse
 - [x] Redis + BullMQ for the outbound send path — retry with backoff and a dead-letter queue, SQLite stays the source of truth (`REDIS_URL` unset keeps the poll sender)
 - [x] Observability and config hardening — JSON logs with secret redaction, startup env validation, `/health`, `/ready`, trace one `mid` from webhook to send
 - [ ] Public URL and Meta app dashboard setup (go live) — preflight tool, tunnel helper and `docs/p9-checklist.md` ready; manual Meta dashboard + real-message checkpoint pending
-- [ ] Dockerize the whole stack
+- [x] Dockerize the whole stack — multi-stage image (non-root `node`, healthcheck) and `compose.yml` app + internal Redis with named volumes; containerized webhook checkpoint verified
 - [x] APISIX gateway (optional) — reverse proxy, per-IP rate limit (`limit-req`, 429) and `X-Request-Id` propagated to app logs; webhook through gateway verified locally
 
 ## Setup
@@ -74,6 +74,7 @@ npm run dev
 | `RECONCILE_MS` | no | Reconciler sweep interval for pending outbox rows (default 30000) |
 | `DB_PATH` | no | SQLite database file location |
 | `WORKER_DELAY_MS` | no | Worker pacing between jobs |
+| `HOST` | no | Bind address (default `127.0.0.1`; compose sets `0.0.0.0`) |
 | `PORT` | no | Server listen port (default `3000`) |
 | `LOG_LEVEL` | no | JSON log level: `debug`, `info`, `warn`, `error` (default `info`) |
 | `PUBLIC_URL` | no | Tunnel URL used only by `scripts/p9-preflight.ts` when `--url` is omitted |
@@ -97,6 +98,7 @@ npx tsx scripts/p7-drills.ts         # Phase 7 drills 1-7
 npx tsx scripts/p8-check.ts          # Phase 8 JSON logs, trace by mid, readiness, redaction
 npx tsx scripts/p9-preflight.ts --url https://<tunnel>  # Phase 9 go-live preflight (needs tunnel + Meta token)
 npx tsx scripts/p10-check.ts          # Phase 10 APISIX gateway checkpoint (needs gateway + Redis)
+npx tsx scripts/p11-check.ts          # Phase 11 containerized stack checkpoint (needs Docker)
 ```
 
 Smoke checks against a running server:
@@ -174,6 +176,23 @@ docker compose -f compose.apisix.yml down
 
 Checkpoint verified: gateway `/health` + `/ready` 200; GET `/webhook` verify handshake returns the challenge; signed POST reaches `outbox sent`; replay sends no second Graph request; bad signature 403; `X-Request-Id` matches between response and server logs; 120-request burst gets a 403/429 mix; SIGTERM exits 0. Full notes (SELinux `:ro,Z`, `#END`, host network, tunnel to 9080, rate-limit caveat behind tunnels): `docs/p10-checklist.md`.
 
+## Docker (Phase 11)
+
+`Dockerfile` is a multi-stage build on `node:22-bookworm-slim`: the build stage runs `npm ci` + `tsc`; the runtime stage installs `--omit=dev`, copies `dist/`, runs as the non-root `node` user (uid 1000), has a `HEALTHCHECK` on `/health`, and starts with `node dist/server.js`.
+
+`compose.yml` runs `app` + an internal `redis` (redis:7-alpine, AOF, `noeviction`; named volumes `app-data` and `redis-data`). Redis is not published to the host; the app is published only on `127.0.0.1:${APP_PORT:-3000}:3000`, waits for Redis healthy, uses `/ready` as its compose healthcheck, and gets `HOST=0.0.0.0` and `REDIS_URL=${DOCKER_REDIS_URL:-redis://redis:6379}`. Other env vars are interpolated from `.env` or shell env (shell wins).
+
+```bash
+docker compose up -d --build
+curl -s http://127.0.0.1:3000/health
+curl -s http://127.0.0.1:3000/ready
+docker compose logs -f app
+npx tsx scripts/p11-check.ts   # isolated project, port 3310
+docker compose down            # add -v to delete app-data + redis-data
+```
+
+Checkpoint verified: image builds (~347 MB); container `/health` and `/ready` 200; signed POST reaches `outbox sent` through fake host OpenCode/Graph via `host.docker.internal`; JSON trace carries `mid` + `outboxId`; container runs as non-root uid 1000; Docker healthcheck turns `healthy`; replay sends no second Graph request; bad signature 403; SIGTERM exits 0; `docker compose down -v` cleans up. Host services must be addressed as `host.docker.internal` (e.g. `OPENCODE_URL=http://host.docker.internal:4096`). Combine with APISIX: `docker compose -f compose.yml -f compose.apisix.yml up -d --build`. Full notes: `docs/p11-checklist.md`.
+
 ## Next phase
 
-All planned phases are implemented. The remaining manual gate is Phase 9's real Messenger message end to end (see `docs/p9-checklist.md`); Phase 10 (APISIX gateway) is optional and verified locally against fake services.
+All planned phases are implemented. The remaining manual gate is Phase 9's real Messenger message end to end (see `docs/p9-checklist.md`); Phase 10 (APISIX gateway) and Phase 11 (Docker stack) are verified locally against fake services.

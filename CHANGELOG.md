@@ -4,6 +4,26 @@ A running log of what each phase of this learning project added. The README
 Status section tracks the same ground as a checklist; this file keeps the
 history in one place.
 
+## Phase 11 — Dockerize the whole stack (done 2026-12-24)
+
+- `HOST` env (default `127.0.0.1`, validated at boot) so the container can bind
+  `0.0.0.0`; server listens on `config.host`.
+- `Dockerfile`: multi-stage `node:22-bookworm-slim` (npm ci + tsc build, runtime
+  `--omit=dev` + dist, non-root `node`, `/health` HEALTHCHECK, `node
+  dist/server.js`) and `.dockerignore`.
+- `compose.yml`: `app` + internal `redis` (AOF, `noeviction`, named volumes
+  `app-data`/`redis-data`); Redis not published; app published on
+  `127.0.0.1:${APP_PORT:-3000}:3000`; waits for Redis healthy; compose
+  healthcheck on `/ready`; env interpolated from `.env`/shell.
+- `scripts/fake-opencode.ts` + `scripts/fake-graph.ts` accept `FAKE_HOST` for
+  container-to-host checks.
+- `scripts/p11-check.ts`: build + compose up, container `/health`/`/ready`,
+  signed POST through host.docker.internal fakes, JSON `mid` trace, non-root
+  uid, Docker healthcheck healthy, replay dedupe, bad signature 403, SIGTERM
+  exit 0, `down -v` cleanup.
+- `docs/p11-checklist.md`: run steps, verified checkpoint and notes (host
+  services via `host.docker.internal`, volumes, APISIX combined compose).
+
 ## Phase 10 — APISIX gateway (optional, done 2026-12-24)
 
 - `infra/apisix/config.yaml` + `infra/apisix/apisix.yaml`: APISIX 3.20
@@ -142,3 +162,6 @@ history in one place.
   public HTTPS tunnel smoke test (manual Meta dashboard gate pending).
 - 2026-12-24: Phase 10 optional APISIX gateway (compose, routes, request-id,
   rate-limit) and `p10-check.ts`; `docs/p10-checklist.md` completed.
+- 2026-12-24: Phase 11 Dockerize stack (Dockerfile, compose app + Redis,
+  `HOST` env, fake `FAKE_HOST`, `p11-check.ts`); `docs/p11-checklist.md`
+  completed.
