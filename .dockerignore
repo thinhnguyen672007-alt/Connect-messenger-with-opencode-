@@ -1,0 +1,14 @@
+node_modules
+dist
+.git
+.gitignore
+.env
+data.db
+data.db-*
+*.log
+docs
+infra
+scripts
+compose*.yml
+README.md
+CHANGELOG.md
