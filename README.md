@@ -45,6 +45,7 @@ Where it stands today: the full round trip works. The webhook verifies and parse
 - [x] Observability and config hardening — JSON logs with secret redaction, startup env validation, `/health`, `/ready`, trace one `mid` from webhook to send
 - [ ] Public URL and Meta app dashboard setup (go live) — preflight tool, tunnel helper and `docs/p9-checklist.md` ready; manual Meta dashboard + real-message checkpoint pending
 - [ ] Dockerize the whole stack
+- [x] APISIX gateway (optional) — reverse proxy, per-IP rate limit (`limit-req`, 429) and `X-Request-Id` propagated to app logs; webhook through gateway verified locally
 
 ## Setup
 
@@ -95,6 +96,7 @@ npx tsx scripts/bullmq-check.ts      # Phase 7 Send API, BullMQ sender + startup
 npx tsx scripts/p7-drills.ts         # Phase 7 drills 1-7
 npx tsx scripts/p8-check.ts          # Phase 8 JSON logs, trace by mid, readiness, redaction
 npx tsx scripts/p9-preflight.ts --url https://<tunnel>  # Phase 9 go-live preflight (needs tunnel + Meta token)
+npx tsx scripts/p10-check.ts          # Phase 10 APISIX gateway checkpoint (needs gateway + Redis)
 ```
 
 Smoke checks against a running server:
@@ -155,6 +157,23 @@ Full checklist: `docs/p9-checklist.md`. The tooling is ready; the Meta dashboard
 5. Run `npx tsx scripts/p9-preflight.ts --url https://<tunnel>`; it checks env presence, local `/health` + `/ready`, public `/health` + webhook verify handshake, Page token via Graph `/me`, and Page subscription via `/me/subscribed_apps` (secrets never printed).
 6. Send a real Messenger message to the Page and follow one `mid` through the JSON logs: `webhook accepted` → `worker processed` → `opencode reply` → `outbox sent`; the reply should arrive in Messenger and `/ready` should stay 200.
 
+## APISIX gateway (Phase 10, optional)
+
+`compose.apisix.yml` + `infra/apisix/{config.yaml,apisix.yaml}` run APISIX 3.20 in standalone mode (no etcd, admin disabled) on port 9080 in front of the server on `127.0.0.1:3000`.
+
+- Routes: `/health`, `/ready`, `/webhook` → upstream `127.0.0.1:3000`.
+- Plugins: `request-id` (sets/returns `X-Request-Id`; the server logs it as `requestId` on webhook events) and `limit-req` (per `remote_addr`, `nodelay`, rejected with 429; `/webhook` 20 req/s burst 40, health/ready 50 burst 100).
+- Gateway access log is JSON with `requestId`, status, path, method and upstream. Webhook raw body and HMAC signature pass through unchanged.
+
+```bash
+docker compose -f compose.apisix.yml up -d     # needs apache/apisix:3.20.0-debian (pull or tag local image)
+npm run dev
+npx tsx scripts/p10-check.ts                   # gateway checkpoint (Redis DB 11)
+docker compose -f compose.apisix.yml down
+```
+
+Checkpoint verified: gateway `/health` + `/ready` 200; GET `/webhook` verify handshake returns the challenge; signed POST reaches `outbox sent`; replay sends no second Graph request; bad signature 403; `X-Request-Id` matches between response and server logs; 120-request burst gets a 403/429 mix; SIGTERM exits 0. Full notes (SELinux `:ro,Z`, `#END`, host network, tunnel to 9080, rate-limit caveat behind tunnels): `docs/p10-checklist.md`.
+
 ## Next phase
 
-Phase 9 is the manual go-live gate above (public HTTPS URL, Meta dashboard callback URL/verify token, subscribe `messages`, then a real Messenger message end to end). After that, Phase 10 (optional) puts APISIX in front for reverse proxy, rate limiting and request IDs.
+All planned phases are implemented. The remaining manual gate is Phase 9's real Messenger message end to end (see `docs/p9-checklist.md`); Phase 10 (APISIX gateway) is optional and verified locally against fake services.

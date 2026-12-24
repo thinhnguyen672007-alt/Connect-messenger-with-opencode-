@@ -4,6 +4,24 @@ A running log of what each phase of this learning project added. The README
 Status section tracks the same ground as a checklist; this file keeps the
 history in one place.
 
+## Phase 10 — APISIX gateway (optional, done 2026-12-24)
+
+- `infra/apisix/config.yaml` + `infra/apisix/apisix.yaml`: APISIX 3.20
+  standalone data plane (YAML config provider, admin disabled) on port 9080;
+  routes `/health`, `/ready`, `/webhook` to `127.0.0.1:3000`; JSON access log
+  with `requestId`.
+- Plugins: `request-id` (`X-Request-Id`, included in response, propagated to
+  server JSON logs as `requestId`) and `limit-req` per `remote_addr` with
+  `nodelay` and 429 rejection.
+- `compose.apisix.yml`: `apache/apisix:3.20.0-debian` with `network_mode: host`
+  and `:ro,Z` config mounts (Fedora SELinux).
+- `scripts/p10-check.ts`: gateway `/health` + `/ready`, verify handshake,
+  signed POST full pipeline, replay dedupe, bad signature 403, request-id log
+  correlation, 120-request burst rate-limit mix (403/429) and graceful
+  shutdown.
+- `docs/p10-checklist.md`: run steps, verified checkpoint, SELinux/#END/host
+  network/tunnel notes and rate-limit caveat behind tunnels.
+
 ## Phase 9 — Public URL + Meta dashboard (tooling ready; manual gate pending)
 
 - `src/preflight.ts` + `scripts/p9-preflight.ts`: validates live readiness —
@@ -122,3 +140,5 @@ history in one place.
   `docs/p8-checklist.md` completed.
 - 2026-12-24: Phase 9 preflight tool, tunnel helper, go-live checklist and
   public HTTPS tunnel smoke test (manual Meta dashboard gate pending).
+- 2026-12-24: Phase 10 optional APISIX gateway (compose, routes, request-id,
+  rate-limit) and `p10-check.ts`; `docs/p10-checklist.md` completed.
