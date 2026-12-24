@@ -43,7 +43,7 @@ Where it stands today: the full round trip works. The webhook verifies and parse
 - [x] Reply to the user through the Messenger Send API — an outbox sender polls pending rows and delivers them (enabled when `PAGE_ACCESS_TOKEN` is set; long replies split at 1900 characters, errors classified retryable/permanent, a Graph 190 halts the sender without burning attempts)
 - [x] Redis + BullMQ for the outbound send path — retry with backoff and a dead-letter queue, SQLite stays the source of truth (`REDIS_URL` unset keeps the poll sender)
 - [x] Observability and config hardening — JSON logs with secret redaction, startup env validation, `/health`, `/ready`, trace one `mid` from webhook to send
-- [ ] Public URL and Meta app dashboard setup (go live)
+- [ ] Public URL and Meta app dashboard setup (go live) — preflight tool, tunnel helper and `docs/p9-checklist.md` ready; manual Meta dashboard + real-message checkpoint pending
 - [ ] Dockerize the whole stack
 
 ## Setup
@@ -75,6 +75,7 @@ npm run dev
 | `WORKER_DELAY_MS` | no | Worker pacing between jobs |
 | `PORT` | no | Server listen port (default `3000`) |
 | `LOG_LEVEL` | no | JSON log level: `debug`, `info`, `warn`, `error` (default `info`) |
+| `PUBLIC_URL` | no | Tunnel URL used only by `scripts/p9-preflight.ts` when `--url` is omitted |
 
 ## Test
 
@@ -93,6 +94,7 @@ npx tsx scripts/send-check.ts        # Phase 6 Send API, poll sender
 npx tsx scripts/bullmq-check.ts      # Phase 7 Send API, BullMQ sender + startup modes
 npx tsx scripts/p7-drills.ts         # Phase 7 drills 1-7
 npx tsx scripts/p8-check.ts          # Phase 8 JSON logs, trace by mid, readiness, redaction
+npx tsx scripts/p9-preflight.ts --url https://<tunnel>  # Phase 9 go-live preflight (needs tunnel + Meta token)
 ```
 
 Smoke checks against a running server:
@@ -142,6 +144,17 @@ Honesty clause: at this scale BullMQ is a curriculum choice, not an engineering 
 - **`/health`** is liveness (200 while the process runs). **`/ready`** checks SQLite (`store.size`) and, when a Redis connection is active, pings Redis with a short timeout; it returns 200 `ready` or 503 `not_ready` with `checks: { db, redis, sender }`. `redis` is `not_configured` in poll mode.
 - **Trace by mid**: `webhook accepted` / `webhook duplicate skipped`, `worker processed`, `opencode reply`, `outbox sent`, `outbox send failed` and `outbox expired` logs carry `mid` (and `outboxId` once the row exists), so one message can be followed end to end by `mid`. `scripts/p8-check.ts` asserts that trace, JSON validity, readiness and the absence of secret values in logs.
 
+## Going live (Phase 9)
+
+Full checklist: `docs/p9-checklist.md`. The tooling is ready; the Meta dashboard + real-message checkpoint is the manual gate.
+
+1. Fill `.env`: `VERIFY_TOKEN` (long random), `APP_SECRET` (App Settings → Basic), `PAGE_ACCESS_TOKEN` (Page token with `pages_messaging`; add `pages_manage_metadata` to check subscriptions), `OPENCODE_URL` (real OpenCode, not stub), optional `REDIS_URL`.
+2. Start the server (`npm run dev`) and check `/health` and `/ready` locally.
+3. Start a public HTTPS tunnel: `scripts/p9-tunnel.sh` (cloudflared quick tunnel to `PORT`, default 3000). Copy the `https://<random>.trycloudflare.com` URL. Quick-tunnel DNS can take ~10s to appear, and the hostname changes on each restart — update the Meta callback URL if you restart it.
+4. Meta dashboard → Messenger → Settings → Webhooks: callback URL `https://<tunnel>/webhook`, verify token `VERIFY_TOKEN`, click Verify and save; subscribe fields `messages`; connect the Page and subscribe the app to the Page (`POST /v21.0/<PAGE_ID>/subscribed_apps` or the dashboard).
+5. Run `npx tsx scripts/p9-preflight.ts --url https://<tunnel>`; it checks env presence, local `/health` + `/ready`, public `/health` + webhook verify handshake, Page token via Graph `/me`, and Page subscription via `/me/subscribed_apps` (secrets never printed).
+6. Send a real Messenger message to the Page and follow one `mid` through the JSON logs: `webhook accepted` → `worker processed` → `opencode reply` → `outbox sent`; the reply should arrive in Messenger and `/ready` should stay 200.
+
 ## Next phase
 
-Phase 9 exposes the server on a public HTTPS URL (tunnel), registers the callback URL and verify token in the Meta dashboard, subscribes to `messages`, and checks a real Messenger message end to end.
+Phase 9 is the manual go-live gate above (public HTTPS URL, Meta dashboard callback URL/verify token, subscribe `messages`, then a real Messenger message end to end). After that, Phase 10 (optional) puts APISIX in front for reverse proxy, rate limiting and request IDs.

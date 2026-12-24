@@ -4,6 +4,23 @@ A running log of what each phase of this learning project added. The README
 Status section tracks the same ground as a checklist; this file keeps the
 history in one place.
 
+## Phase 9 — Public URL + Meta dashboard (tooling ready; manual gate pending)
+
+- `src/preflight.ts` + `scripts/p9-preflight.ts`: validates live readiness —
+  env presence, local `/health` + `/ready`, public `/health` and GET `/webhook`
+  verify handshake, Page token via Graph `/me`, Page subscription via
+  `/me/subscribed_apps`; results never print secrets and token errors are
+  scrubbed.
+- `scripts/p9-tunnel.sh`: cloudflared quick tunnel helper to `PORT` (default
+  3000). Smoke-tested: public HTTPS `/health` 200, verify handshake returns the
+  challenge, wrong verify token returns 403. Quick-tunnel DNS can take ~10s to
+  propagate and the hostname changes per restart.
+- `docs/p9-checklist.md`: manual Meta dashboard steps (callback URL, verify
+  token, `messages` subscription, Page subscription), real-message checkpoint,
+  troubleshooting and security notes.
+- Manual gate not yet completed: real Page token / Meta dashboard setup and one
+  real Messenger message end to end.
+
 ## Phase 8 — Observability and config (done 2026-12-22)
 
 - `src/logger.ts`: single-line JSON logs (`ts`, `level`, `msg`, structured
@@ -103,3 +120,5 @@ history in one place.
   crash-behaviour table; `docs/p7-checklist.md` completed.
 - 2026-12-22: README Phase 8 section, `/ready`, `PORT`/`LOG_LEVEL` env;
   `docs/p8-checklist.md` completed.
+- 2026-12-24: Phase 9 preflight tool, tunnel helper, go-live checklist and
+  public HTTPS tunnel smoke test (manual Meta dashboard gate pending).
