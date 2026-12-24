@@ -19,7 +19,6 @@ import { OutboxDelivery, SendWorker } from "./send-worker.js";
 import { Reconciler } from "./reconciler.js";
 import { checkReadiness } from "./readiness.js";
 
-const HOST = "127.0.0.1";
 const MAX_BODY_BYTES = 1024 * 1024;
 const QUEUE_CAP = 1000;
 
@@ -374,6 +373,6 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
-server.listen(config.port, HOST, () => {
-  logger.info(`listening on http://${HOST}:${config.port}`);
+server.listen(config.port, config.host, () => {
+  logger.info(`listening on http://${config.host}:${config.port}`);
 });
