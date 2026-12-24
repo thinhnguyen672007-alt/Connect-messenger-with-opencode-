@@ -1,0 +1,62 @@
+services:
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    environment:
+      HOST: 0.0.0.0
+      PORT: "3000"
+      DB_PATH: /app/data/data.db
+      REDIS_URL: ${DOCKER_REDIS_URL:-redis://redis:6379}
+      VERIFY_TOKEN: ${VERIFY_TOKEN:-}
+      APP_SECRET: ${APP_SECRET:-}
+      OPENCODE_URL: ${OPENCODE_URL:-}
+      OPENCODE_TIMEOUT_MS: ${OPENCODE_TIMEOUT_MS:-60000}
+      PAGE_ACCESS_TOKEN: ${PAGE_ACCESS_TOKEN:-}
+      FB_GRAPH_URL: ${FB_GRAPH_URL:-https://graph.facebook.com/v21.0}
+      FB_TIMEOUT_MS: ${FB_TIMEOUT_MS:-15000}
+      OUTBOX_POLL_MS: ${OUTBOX_POLL_MS:-1000}
+      OUTBOX_MAX_ATTEMPTS: ${OUTBOX_MAX_ATTEMPTS:-3}
+      WORKER_DELAY_MS: ${WORKER_DELAY_MS:-0}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      SEND_BACKOFF_MS: ${SEND_BACKOFF_MS:-5000}
+      SEND_THROTTLE_MS: ${SEND_THROTTLE_MS:-60000}
+      RECONCILE_MS: ${RECONCILE_MS:-30000}
+    ports:
+      - "127.0.0.1:${APP_PORT:-3000}:3000"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - app-data:/app/data
+    depends_on:
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3000/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory-policy", "noeviction"]
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+volumes:
+  app-data:
+  redis-data:
