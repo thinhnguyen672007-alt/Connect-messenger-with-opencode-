@@ -230,6 +230,9 @@ function verifySignature(rawBody: Buffer, header: string | undefined, secret: st
 }
 
 const server = http.createServer(async (req, res) => {
+  const requestIdHeader = req.headers["x-request-id"];
+  const requestId = Array.isArray(requestIdHeader) ? requestIdHeader[0] : requestIdHeader;
+  const requestFields = requestId ? { requestId } : {};
   try {
     const method = req.method ?? "GET";
     const url = new URL(req.url ?? "/", `http://${req.headers.host ?? "localhost"}`);
@@ -267,7 +270,7 @@ const server = http.createServer(async (req, res) => {
       const signature = Array.isArray(sigHeader) ? sigHeader[0] : sigHeader;
 
       if (!verifySignature(rawBody, signature, config.appSecret)) {
-        logger.warn("webhook signature rejected", { path: pathname });
+        logger.warn("webhook signature rejected", { path: pathname, ...requestFields });
         sendJson(res, 403, { error: "Forbidden" });
         return;
       }
@@ -276,7 +279,7 @@ const server = http.createServer(async (req, res) => {
       try {
         payload = JSON.parse(rawBody.toString("utf8"));
       } catch {
-        logger.warn("webhook invalid json", { path: pathname });
+        logger.warn("webhook invalid json", { path: pathname, ...requestFields });
         sendJson(res, 400, { error: "Invalid JSON" });
         return;
       }
@@ -297,6 +300,7 @@ const server = http.createServer(async (req, res) => {
           logger.warn(`queue full, not marked: ${message.mid}`, {
             mid: message.mid,
             queueSize: queue.size,
+            ...requestFields,
           });
           continue;
         }
@@ -306,13 +310,17 @@ const server = http.createServer(async (req, res) => {
           fresh = store.accept(message);
         } catch (err) {
           storageFailed = true;
-          logger.error("webhook storage failed", { mid: message.mid, error: err });
+          logger.error("webhook storage failed", {
+            mid: message.mid,
+            error: err,
+            ...requestFields,
+          });
           break;
         }
 
         if (!fresh) {
           skipped++;
-          logger.info("webhook duplicate skipped", { mid: message.mid });
+          logger.info("webhook duplicate skipped", { mid: message.mid, ...requestFields });
           continue;
         }
 
@@ -322,6 +330,7 @@ const server = http.createServer(async (req, res) => {
           mid: message.mid,
           senderId: message.senderId,
           pageId: message.pageId,
+          ...requestFields,
         });
         inboundWorker.kick();
       }
@@ -332,6 +341,7 @@ const server = http.createServer(async (req, res) => {
         skipped,
         dropped,
         queueSize: queue.size,
+        ...requestFields,
       });
 
       if (dropped > 0 || storageFailed) {
@@ -356,6 +366,7 @@ const server = http.createServer(async (req, res) => {
       method: req.method,
       path: req.url?.split("?")[0],
       error: err,
+      ...requestFields,
     });
     if (!res.headersSent) {
       sendJson(res, 500, { error: "Internal Server Error" });
