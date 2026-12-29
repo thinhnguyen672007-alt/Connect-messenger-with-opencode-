@@ -50,7 +50,19 @@ export class Worker {
       return false;
     }
     if (this.client) {
-      const reply = await this.client.generateReply(job.text);
+      let reply;
+      try {
+        reply = await this.client.generateReply(job.text);
+      } catch (err) {
+        // Retrying an edit automatically could apply it twice.
+        const outboxId = this.store!.completeWithReply(
+          job.mid, job.senderId,
+          "OpenCode chưa xác nhận hoàn tất. Hãy kiểm tra git diff và log trên máy trước khi gửi lại lệnh.",
+        );
+        this.log("opencode failed", { mid: job.mid, outboxId, error: err instanceof Error ? err.message : "unknown" });
+        if (this.sendQueue) this.enqueueOutboxReply(job.mid, outboxId);
+        return true;
+      }
       const outboxId = this.store!.completeWithReply(job.mid, job.senderId, reply.replyText);
       this.log(`worker processed: ${job.mid}`, { mid: job.mid, outboxId });
       this.log(

@@ -11,6 +11,10 @@ const baseEnv = {
   PAGE_ACCESS_TOKEN: PAGE,
   OPENCODE_URL: "http://127.0.0.1:4096",
   PORT: "3000",
+  PAGE_ID: "PAGE_1",
+  META_APP_ID: "app-1",
+  OWNER_PSID: "user-1",
+  OPENCODE_SERVER_PASSWORD: "test-password",
 };
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -27,8 +31,16 @@ function textResponse(body: string, status = 200): Response {
 type Handler = (url: URL) => Response | Promise<Response>;
 
 function fakeFetch(handler: Handler): typeof fetch {
-  return (async (input: RequestInfo | URL) => {
+  return (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = typeof input === "string" ? new URL(input) : input instanceof URL ? input : new URL(input.url);
+    if (url.hostname === "graph.facebook.com") {
+      assert.equal(new Headers(init?.headers).get("authorization"), `Bearer ${PAGE}`);
+      assert.ok(!url.searchParams.has("access_token"));
+    }
+    if (url.port === "4096") {
+      assert.equal(new Headers(init?.headers).get("authorization"),
+        "Basic " + Buffer.from("opencode:test-password").toString("base64"));
+    }
     return handler(url);
   }) as unknown as typeof fetch;
 }
@@ -40,6 +52,9 @@ function defaultHandler(url: URL): Response {
       return jsonResponse({ ready: true, checks: { db: "ok", redis: "not_configured", sender: "poll" } });
     }
   }
+  if (url.port === "4096" && url.pathname === "/global/health") {
+    return jsonResponse({ healthy: true, version: "1.19.0" });
+  }
   if (url.hostname === "public.example.com") {
     if (url.pathname === "/health") return jsonResponse({ status: "ok" });
     if (url.pathname === "/webhook") {
@@ -49,14 +64,11 @@ function defaultHandler(url: URL): Response {
     }
   }
   if (url.hostname === "graph.facebook.com") {
-    if (url.pathname === "/v21.0/me") {
-      if (url.searchParams.get("access_token") !== PAGE) {
-        return jsonResponse({ error: { code: 190, message: `Invalid token ${PAGE}` } }, 400);
-      }
+    if (url.pathname === "/v25.0/me") {
       return jsonResponse({ id: "PAGE_1", name: "Test Page" });
     }
-    if (url.pathname === "/v21.0/me/subscribed_apps") {
-      return jsonResponse({ data: [{ id: "app-1" }] });
+    if (url.pathname === "/v25.0/me/subscribed_apps") {
+      return jsonResponse({ data: [{ id: "app-1", subscribed_fields: ["messages"] }] });
     }
   }
   return jsonResponse({ error: "not found" }, 404);
@@ -153,7 +165,7 @@ try {
   const badToken = await runPreflight({
     env: baseEnv,
     fetchImpl: fakeFetch((url) => {
-      if (url.hostname === "graph.facebook.com" && url.pathname === "/v21.0/me") {
+      if (url.hostname === "graph.facebook.com" && url.pathname === "/v25.0/me") {
         return jsonResponse(
           { error: { code: 190, message: `Invalid OAuth access token ${PAGE}` } },
           400,
@@ -183,7 +195,7 @@ try {
   const noSubscription = await runPreflight({
     env: baseEnv,
     fetchImpl: fakeFetch((url) => {
-      if (url.pathname === "/v21.0/me/subscribed_apps") return jsonResponse({ data: [] });
+      if (url.pathname === "/v25.0/me/subscribed_apps") return jsonResponse({ data: [] });
       return defaultHandler(url);
     }),
   });
@@ -200,6 +212,27 @@ try {
   });
   assert.equal(badPublicUrl.results.find((r) => r.name === "public.url")?.status, "fail");
 
+  for (const override of [{ META_APP_ID: "wrong" }, { PAGE_ID: "wrong" }, { OWNER_PSID: "" }]) {
+    const check = await runPreflight({ env: { ...baseEnv, ...override }, fetchImpl: fakeFetch(defaultHandler) });
+    assert.equal(check.ok, false);
+  }
+  for (const url of ["http://public.example.com", "https://public.example.com/webhook"]) {
+    const check = await runPreflight({ env: baseEnv, publicUrl: url, fetchImpl: fakeFetch(defaultHandler) });
+    assert.equal(check.ok, false);
+  }
+  const unavailable = await runPreflight({
+    env: baseEnv,
+    fetchImpl: fakeFetch((url) => {
+      if (url.port === "4096") return textResponse("unauthorized", 401);
+      if (url.pathname === "/ready") return jsonResponse({ ready: true, checks: { sender: "disabled" } });
+      if (url.pathname.endsWith("/subscribed_apps")) return jsonResponse({ data: [{ id: "app-1", subscribed_fields: ["feed"] }] });
+      return defaultHandler(url);
+    }),
+  });
+  for (const key of ["opencode.health", "local.ready", "graph.page_subscription"]) {
+    assert.equal(unavailable.results.find((r) => r.name === key)?.status, "fail");
+  }
+  assert.ok(!JSON.stringify(unavailable).includes("test-password"));
   console.log("preflight ok");
 } catch (err) {
   console.error(err);

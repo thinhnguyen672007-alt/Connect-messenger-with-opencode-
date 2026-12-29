@@ -1,5 +1,7 @@
 # P9 checklist: public URL + Meta dashboard go-live
 
+Start with [the Vietnamese setup and pairing guide](ket-noi.md).
+
 Goal: expose the server over public HTTPS, register the Meta webhook, subscribe
 the Page, and verify one real Messenger message end to end.
 
@@ -21,7 +23,7 @@ the Page, and verify one real Messenger message end to end.
 - [ ] `VERIFY_TOKEN` chosen (long random string) and set in `.env`
 - [ ] Page Access Token with `pages_messaging` (plus `pages_manage_metadata`
   to read/subscribe apps) set as `PAGE_ACCESS_TOKEN` in `.env`
-- [ ] `OPENCODE_URL` points at a running OpenCode server (not stub mode)
+- [ ] `META_APP_ID`, `PAGE_ID` and `OPENCODE_SERVER_PASSWORD` set. Run `npm run opencode -- /path/to/separate/repo` for OpenCode 1.x.
 - [ ] Optional `REDIS_URL` (BullMQ) or leave unset for the poll sender
 - [ ] Server running locally: `npm run dev`; `/health` and `/ready` return 200
 - [ ] Tunnel running: `scripts/p9-tunnel.sh` (or
@@ -30,12 +32,12 @@ the Page, and verify one real Messenger message end to end.
 - [ ] Meta dashboard → Messenger → Settings → Webhooks: callback URL
   `https://<tunnel>/webhook`, verify token `VERIFY_TOKEN`, click Verify and save
 - [ ] Subscribe webhook fields: `messages`
-- [ ] Connect the Page and subscribe the app to the Page (dashboard or
-  `POST /v21.0/<PAGE_ID>/subscribed_apps?access_token=<PAGE_ACCESS_TOKEN>`)
+- [ ] Connect the Page and subscribe the app to the Page in the dashboard.
+- [ ] Send `/pair <PAIRING_CODE>`, copy the logged ownerPsid into `OWNER_PSID`, clear `PAIRING_CODE` and restart the bot.
 - [ ] `npx tsx scripts/p9-preflight.ts --url https://<tunnel>` → `preflight ok`
 
 ## Live checkpoint (manual)
-- [ ] Send a real Facebook message to the Page from an allowed account
+- [ ] Send `/code <task>` to the Page from the paired account
 - [ ] Logs show one `mid` trace: `webhook accepted` → `worker processed` →
   `opencode reply` → `outbox sent` (or `outbox send failed` with the reason)
 - [ ] Reply appears in Messenger

@@ -1,5 +1,6 @@
 import http from "node:http";
 import crypto from "node:crypto";
+import { authorize } from "./access.js";
 import { extractMessages } from "./meta/parser.js";
 import { openDb } from "./db.js";
 import { SqliteStore } from "./store.js";
@@ -40,6 +41,8 @@ const config = readConfig();
 function collectSecrets(): string[] {
   const secrets = [config.appSecret, config.verifyToken];
   if (config.pageAccessToken) secrets.push(config.pageAccessToken);
+  if (config.opencodePassword) secrets.push(config.opencodePassword);
+  if (config.pairingCode) secrets.push(config.pairingCode);
   if (config.queue.redisUrl) {
     try {
       const password = new URL(config.queue.redisUrl).password;
@@ -54,9 +57,20 @@ function collectSecrets(): string[] {
 const logger = createLogger({ level: config.logLevel, secrets: collectSecrets() });
 const log: LogFn = (message, fields) => logger.info(message, fields);
 
-const client = config.opencodeUrl
+const privateMode = Boolean(config.opencodeUrl || config.pageAccessToken || config.pairingCode || config.pageId || config.ownerPsid);
+const paired = Boolean(config.pageId && config.ownerPsid);
+if (privateMode && !paired) {
+  logger.warn("dispatch locked: set PAGE_ID and pair your account to set OWNER_PSID");
+}
+if (paired && config.opencodeUrl && !config.opencodePassword) {
+  logger.error("OPENCODE_SERVER_PASSWORD is required for code editing");
+  process.exit(1);
+}
+
+const client = config.opencodeUrl && paired
   ? new OpenCodeClient(config.opencodeUrl, {
       timeoutMs: config.opencodeTimeoutMs,
+      password: config.opencodePassword,
     })
   : undefined;
 
@@ -69,11 +83,13 @@ let senderMode: "disabled" | "poll" | "bullmq" = "disabled";
 let sendQueue: OutboxEnqueuer | undefined;
 let stopMessaging: (() => Promise<void>) | undefined;
 
-if (!config.pageAccessToken) {
+if (!config.pageAccessToken || !paired) {
   logger.info("messenger: not configured, outbox sender disabled");
 } else {
   const messenger = new MessengerClient(config.fbGraphUrl, config.pageAccessToken, {
     timeoutMs: config.fbTimeoutMs,
+    ownerPsid: config.ownerPsid,
+    secrets: collectSecrets(),
   });
 
   if (!config.queue.redisUrl) {
@@ -157,20 +173,11 @@ logger.info(`accepted but unprocessed: ${store.countUnprocessed()}`, {
   unprocessed: store.countUnprocessed(),
 });
 
-if (config.opencodeUrl) {
-  void (async () => {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 2000);
-    try {
-      await fetch(`${config.opencodeUrl}/session`, { signal: controller.signal });
-      logger.info("opencode reachable: yes", { reachable: true });
-    } catch {
-      logger.info("opencode reachable: no", { reachable: false });
-    } finally {
-      clearTimeout(timer);
-    }
-  })();
-} else {
+if (client) {
+  void client.healthy().then((reachable) => {
+    logger.info(`opencode reachable: ${reachable ? "yes" : "no"}`, { reachable });
+  });
+} else if (!config.opencodeUrl) {
   logger.info("opencode: not configured, worker in stub mode.");
 }
 
@@ -200,10 +207,11 @@ function readRawBody(req: http.IncomingMessage, maxBytes: number): Promise<Buffe
     let size = 0;
 
     req.on("data", (chunk: Buffer) => {
+      if (size > maxBytes) return;
       size += chunk.length;
       if (size > maxBytes) {
         reject(new Error("BODY TOO LARGE"));
-        req.destroy();
+        chunks.length = 0;
         return;
       }
       chunks.push(chunk);
@@ -214,7 +222,7 @@ function readRawBody(req: http.IncomingMessage, maxBytes: number): Promise<Buffe
 }
 
 function verifySignature(rawBody: Buffer, header: string | undefined, secret: string): boolean {
-  if (!header?.startsWith("sha256=")) {
+  if (!header || !/^sha256=[a-fA-F0-9]{64}$/.test(header)) {
     return false;
   }
 
@@ -292,6 +300,18 @@ const server = http.createServer(async (req, res) => {
       for (const message of messages) {
         if (storageFailed) {
           break;
+        }
+
+        if (privateMode) {
+          const decision = authorize(message, config);
+          if (decision.kind === "pair") {
+            logger.info("pairing candidate", { pageId: message.pageId, ownerPsid: message.senderId });
+          }
+          if (decision.kind !== "code" || !client) {
+            skipped++;
+            continue;
+          }
+          message.text = decision.text;
         }
 
         if (queue.size >= QUEUE_CAP) {

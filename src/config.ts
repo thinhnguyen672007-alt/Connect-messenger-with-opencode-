@@ -10,6 +10,11 @@ export type QueueConfig = {
 };
 
 export type Config = {
+  pageId?: string;
+  ownerPsid?: string;
+  pairingCode?: string;
+  metaAppId?: string;
+  opencodePassword?: string;
   host: string;
   port: number;
   verifyToken: string;
@@ -37,7 +42,7 @@ const DEFAULTS = {
   host: "127.0.0.1",
   port: 3000,
   opencodeTimeoutMs: 60000,
-  fbGraphUrl: "https://graph.facebook.com/v21.0",
+  fbGraphUrl: "https://graph.facebook.com/v25.0",
   fbTimeoutMs: 15000,
   outboxPollMs: 1000,
   dbPath: "./data.db",
@@ -116,6 +121,9 @@ function parseOptionalHttpUrl(raw: string | undefined, name: string): string | u
   if ((url.protocol !== "http:" && url.protocol !== "https:") || !url.hostname) {
     throw new Error(`${name} must be a valid http:// or https:// URL`);
   }
+  if (url.username || url.password || url.search || url.hash) {
+    throw new Error(`${name} must not contain credentials, query or fragment`);
+  }
   return trimmed.replace(/\/+$/, "");
 }
 
@@ -149,18 +157,32 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   }
   const dbPath = env.DB_PATH === undefined || env.DB_PATH.trim() === "" ? DEFAULTS.dbPath : env.DB_PATH;
 
+  const opencodeUrl = parseOptionalHttpUrl(env.OPENCODE_URL, "OPENCODE_URL");
+  const pageAccessToken = parseOptionalString(env.PAGE_ACCESS_TOKEN);
+  const appSecret = parseRequiredString(env.APP_SECRET, "APP_SECRET");
+  const verifyToken = parseRequiredString(env.VERIFY_TOKEN, "VERIFY_TOKEN");
+  if (opencodeUrl || pageAccessToken) {
+    if (appSecret === "dev_app_secret" || verifyToken === "dev_verify_token") {
+      throw new Error("Replace sample APP_SECRET and VERIFY_TOKEN before connecting");
+    }
+  }
   return {
+    metaAppId: parseOptionalString(env.META_APP_ID)?.trim(),
+    pageId: parseOptionalString(env.PAGE_ID)?.trim(),
+    ownerPsid: parseOptionalString(env.OWNER_PSID)?.trim(),
+    pairingCode: parseOptionalString(env.PAIRING_CODE)?.trim(),
+    opencodePassword: parseOptionalString(env.OPENCODE_SERVER_PASSWORD),
     host: parseHost(env.HOST),
     port,
-    verifyToken: parseRequiredString(env.VERIFY_TOKEN, "VERIFY_TOKEN"),
-    appSecret: parseRequiredString(env.APP_SECRET, "APP_SECRET"),
-    opencodeUrl: parseOptionalHttpUrl(env.OPENCODE_URL, "OPENCODE_URL"),
+    verifyToken,
+    appSecret,
+    opencodeUrl,
     opencodeTimeoutMs: parsePositiveInt(
       env.OPENCODE_TIMEOUT_MS,
       DEFAULTS.opencodeTimeoutMs,
       "OPENCODE_TIMEOUT_MS",
     ),
-    pageAccessToken: parseOptionalString(env.PAGE_ACCESS_TOKEN),
+    pageAccessToken,
     fbGraphUrl:
       parseOptionalHttpUrl(env.FB_GRAPH_URL, "FB_GRAPH_URL") ?? DEFAULTS.fbGraphUrl,
     fbTimeoutMs: parsePositiveInt(env.FB_TIMEOUT_MS, DEFAULTS.fbTimeoutMs, "FB_TIMEOUT_MS"),

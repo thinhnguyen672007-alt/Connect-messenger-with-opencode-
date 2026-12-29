@@ -44,7 +44,7 @@ const server = createServer(async (req, res) => {
       return;
     }
 
-    if (url.searchParams.get("access_token") === "BADTOKEN") {
+    if ((req.headers.authorization?.slice(7) ?? null) === "BADTOKEN") {
       sendJson(res, 400, {
         error: {
           message: "Invalid OAuth access token.",

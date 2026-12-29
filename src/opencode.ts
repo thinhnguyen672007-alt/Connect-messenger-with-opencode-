@@ -15,20 +15,49 @@ type MessageResponse = {
   parts?: Array<{ type: string; text?: string }>;
 };
 
+// These session rules restrict the build agent. Use a separate checkout without secrets.
+const permission = [
+  ...["bash", "external_directory", "task", "webfetch", "websearch", "question", "skill"].map(
+    (permission) => ({ permission, pattern: "*", action: "deny" }),
+  ),
+  ...["read", "edit"].flatMap((permission) =>
+    ["*.env", "*.env.*", "*.pem", "*.key", "*.git/*", "*.opencode/*", "*opencode.json*"].map(
+      (pattern) => ({ permission, pattern, action: "deny" }),
+    ),
+  ),
+];
+
+type ClientOptions = { timeoutMs?: number; password?: string; fetchImpl?: typeof fetch };
+
 export class OpenCodeClient {
   private readonly baseUrl: string;
   private readonly timeoutMs: number;
 
-  constructor(baseUrl: string, { timeoutMs = 60000 }: { timeoutMs?: number } = {}) {
+  private readonly authorization?: string;
+  private readonly fetchImpl: typeof fetch;
+
+  constructor(baseUrl: string, { timeoutMs = 60000, password, fetchImpl = fetch }: ClientOptions = {}) {
+    this.fetchImpl = fetchImpl;
+    if (password) this.authorization = "Basic " + Buffer.from(`opencode:${password}`).toString("base64");
     this.baseUrl = baseUrl;
     this.timeoutMs = timeoutMs;
+  }
+
+  async healthy(timeoutMs = 3000): Promise<boolean> {
+    try {
+      const res = await this.request("/global/health", { method: "GET" }, timeoutMs);
+      const data = await res.json() as { healthy?: boolean; version?: string };
+      return res.ok && data.healthy === true && data.version?.startsWith("1.") === true;
+    } catch {
+      return false;
+    }
   }
 
   async createSession(): Promise<string> {
     const res = await this.request("/session", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({}),
+      body: JSON.stringify({ permission }),
     });
     if (res.status !== 200) throw new Error(`create session failed: HTTP ${res.status}`);
     const data = (await res.json()) as { id?: string };
@@ -62,7 +91,8 @@ export class OpenCodeClient {
 
   async deleteSession(id: string): Promise<void> {
     try {
-      await this.request(`/session/${id}`, { method: "DELETE" });
+      const res = await this.request(`/session/${id}`, { method: "DELETE" }, Math.min(3000, this.timeoutMs));
+      await res.body?.cancel();
     } catch {
       return;
     }
@@ -79,13 +109,12 @@ export class OpenCodeClient {
     }
   }
 
-  private async request(path: string, init: RequestInit): Promise<Response> {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), this.timeoutMs);
-    try {
-      return await fetch(`${this.baseUrl}${path}`, { ...init, signal: controller.signal });
-    } finally {
-      clearTimeout(timer);
-    }
+  private request(path: string, init: RequestInit, timeoutMs = this.timeoutMs): Promise<Response> {
+    const headers = new Headers(init.headers);
+    if (this.authorization) headers.set("Authorization", this.authorization);
+    // Keep the timeout active while res.json() reads the response body.
+    return this.fetchImpl(`${this.baseUrl}${path}`, {
+      ...init, headers, redirect: "error", signal: AbortSignal.timeout(timeoutMs),
+    });
   }
 }

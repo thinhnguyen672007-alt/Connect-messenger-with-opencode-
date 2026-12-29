@@ -27,7 +27,7 @@ const payload = {
           sender: { id: SENDER_ID },
           recipient: { id: "PAGE_1" },
           timestamp: Date.now(),
-          message: { mid: MID, text: "hello opencode" },
+          message: { mid: MID, text: "/code hello opencode" },
         },
       ],
     },
@@ -191,6 +191,9 @@ async function main(): Promise<void> {
     VERIFY_TOKEN,
     APP_SECRET,
     DB_PATH: dbPath,
+    PAGE_ID: "PAGE_1",
+    OWNER_PSID: SENDER_ID,
+    OPENCODE_SERVER_PASSWORD: "fake-only",
     OPENCODE_URL: FAKE_URL,
   });
 
