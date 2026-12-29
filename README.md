@@ -1,5 +1,9 @@
 # Messenger to OpenCode
 
+**[Hướng dẫn tiếng Việt từ bước tạo ứng dụng Meta đến lần sửa code đầu tiên](docs/ket-noi.md)**
+
+Personal use with one Facebook Page, one owner and OpenCode 1.x. Pair locally before sending commands. Only `/code <task>` starts an edit.
+
 A learning project in backend engineering with Node.js and TypeScript: receive requests from Facebook Messenger through a webhook, hand the work to OpenCode, and send the result back to the user.
 
 The server is intentionally built on raw `node:http` (no framework) to learn what happens under the hood.
@@ -16,11 +20,11 @@ Step by step:
 
 1. I send a message to the bot on Messenger.
 2. Meta forwards the message to this server as a webhook request. Before trusting it, the server verifies the signature Meta sends with the request, using the app secret and the raw body, so random requests from the internet get rejected.
-3. The server reads the message text and turns it into a task for OpenCode.
+3. The server checks the Page, sender, timestamp and command before storing the task.
 4. OpenCode runs the task and returns the result.
 5. The server sends the result back to me through the Messenger Send API.
 
-Where it stands today: the full round trip works. The webhook verifies and parses incoming messages, duplicates are filtered out in SQLite, an in-memory queue plus worker feeds each message to OpenCode (one session per message, `build` agent), and an outbox sender delivers the reply through the Send API. Three parts switch on only when configured: without `OPENCODE_URL` the worker runs in stub mode, without `PAGE_ACCESS_TOKEN` replies stay `pending` in the outbox instead of being sent, and when `REDIS_URL` is set the outbound send path moves to Redis + BullMQ (otherwise the Phase 6 poll sender runs). Phase 8 is done (JSON logs, config validation, `/ready`, trace by `mid`); the next step is exposing the server on a public HTTPS URL and wiring the Meta dashboard (see Status).
+Local tests cover the round trip with simulated services. The real Messenger checkpoint is pending. The webhook verifies and parses incoming messages, duplicates are filtered out in SQLite, an in-memory queue plus worker feeds each message to OpenCode (one session per message, `build` agent), and an outbox sender delivers the reply through the Send API. Three parts switch on only when configured: without `OPENCODE_URL` private commands are ignored, without `PAGE_ACCESS_TOKEN` replies stay `pending` in the outbox instead of being sent, and when `REDIS_URL` is set the outbound send path moves to Redis + BullMQ (otherwise the Phase 6 poll sender runs). Phase 8 is done (JSON logs, config validation, `/ready`, trace by `mid`); the next step is exposing the server on a public HTTPS URL and wiring the Meta dashboard (see Status).
 
 ## Endpoints
 
@@ -39,8 +43,8 @@ Where it stands today: the full round trip works. The webhook verifies and parse
 - [x] Dedupe by `mid` (SQLite PRIMARY KEY; started as an in-memory map with a 24h TTL) — replayed deliveries are skipped, still ACK 200
 - [x] In-memory queue + worker — webhook enqueues and ACKs fast, worker processes sequentially in the background (503 when the queue is full, so Meta redelivers)
 - [x] SQLite persistence — dedupe marks and messages survive restarts (single-transaction accept, durable via PRIMARY KEY)
-- [x] Dispatch to OpenCode over HTTP — per-message session with the `build` agent, reply stored in the outbox as `pending` in the same transaction that marks the message processed (enabled when `OPENCODE_URL` is set; otherwise the worker runs in stub mode)
-- [x] Reply to the user through the Messenger Send API — an outbox sender polls pending rows and delivers them (enabled when `PAGE_ACCESS_TOKEN` is set; long replies split at 1900 characters, errors classified retryable/permanent, a Graph 190 halts the sender without burning attempts)
+- [x] Dispatch to OpenCode over HTTP — per-message session with the `build` agent, reply stored in the outbox as `pending` in the same transaction that marks the message processed (requires pairing, the server URL and password)
+- [x] Reply to the user through the Messenger Send API — an outbox sender polls pending rows and delivers them (enabled after pairing when `PAGE_ACCESS_TOKEN` is set; long replies split at 1900 characters, errors classified retryable/permanent, a Graph 190 halts the sender without burning attempts)
 - [x] Redis + BullMQ for the outbound send path — retry with backoff and a dead-letter queue, SQLite stays the source of truth (`REDIS_URL` unset keeps the poll sender)
 - [x] Observability and config hardening — JSON logs with secret redaction, startup env validation, `/health`, `/ready`, trace one `mid` from webhook to send
 - [ ] Public URL and Meta app dashboard setup (go live) — preflight tool, tunnel helper and `docs/p9-checklist.md` ready; manual Meta dashboard + real-message checkpoint pending
@@ -50,10 +54,12 @@ Where it stands today: the full round trip works. The webhook verifies and parse
 ## Setup
 
 ```bash
-cp .env.example .env
-npm install
-npm run dev
+npm ci
+npm run setup
+npm run test:flow
 ```
+
+Use Node.js 22.13+ and OpenCode 1.x. Follow [the connection guide](docs/ket-noi.md) to fill in `.env`, start OpenCode in a separate Git checkout, pair and test a real edit. The setup command preserves an existing `.env`. For upgrades compare it with `.env.example`.
 
 ## Env
 
@@ -61,7 +67,12 @@ npm run dev
 |---|---|---|
 | `VERIFY_TOKEN` | yes | Meta webhook verification token |
 | `APP_SECRET` | yes | Meta app secret; verifies the HMAC-SHA256 signature on `POST /webhook` |
-| `OPENCODE_URL` | no | OpenCode server URL; enables dispatch (without it the worker runs in stub mode) |
+| `META_APP_ID` | preflight | Match the correct app subscription |
+| `PAGE_ID` | live | Accept only messages for this Page |
+| `PAIRING_CODE` | initial pairing | Send `/pair <code>` to discover the PSID locally, then clear it |
+| `OWNER_PSID` | live | Page-scoped ID of the only authorized sender and recipient |
+| `OPENCODE_SERVER_PASSWORD` | live | Basic auth with username `opencode` |
+| `OPENCODE_URL` | live | Local OpenCode 1.x server, default http://127.0.0.1:4096 |
 | `OPENCODE_TIMEOUT_MS` | no | Timeout for OpenCode calls |
 | `PAGE_ACCESS_TOKEN` | no | Page token for the Send API; enables the outbox sender |
 | `FB_GRAPH_URL` | no | Graph API base URL override |
@@ -82,6 +93,7 @@ npm run dev
 ## Test
 
 ```bash
+npm run test:flow  # private pairing, sender restrictions and fake delivery
 npm test   # all suites: parser, config, logger, redis, readiness, send-queue, db, store, queue, worker, reconciler, opencode, messenger, sender, send-worker
 ```
 
@@ -150,14 +162,7 @@ Honesty clause: at this scale BullMQ is a curriculum choice, not an engineering 
 
 ## Going live (Phase 9)
 
-Full checklist: `docs/p9-checklist.md`. The tooling is ready; the Meta dashboard + real-message checkpoint is the manual gate.
-
-1. Fill `.env`: `VERIFY_TOKEN` (long random), `APP_SECRET` (App Settings → Basic), `PAGE_ACCESS_TOKEN` (Page token with `pages_messaging`; add `pages_manage_metadata` to check subscriptions), `OPENCODE_URL` (real OpenCode, not stub), optional `REDIS_URL`.
-2. Start the server (`npm run dev`) and check `/health` and `/ready` locally.
-3. Start a public HTTPS tunnel: `scripts/p9-tunnel.sh` (cloudflared quick tunnel to `PORT`, default 3000). Copy the `https://<random>.trycloudflare.com` URL. Quick-tunnel DNS can take ~10s to appear, and the hostname changes on each restart — update the Meta callback URL if you restart it.
-4. Meta dashboard → Messenger → Settings → Webhooks: callback URL `https://<tunnel>/webhook`, verify token `VERIFY_TOKEN`, click Verify and save; subscribe fields `messages`; connect the Page and subscribe the app to the Page (`POST /v21.0/<PAGE_ID>/subscribed_apps` or the dashboard).
-5. Run `npx tsx scripts/p9-preflight.ts --url https://<tunnel>`; it checks env presence, local `/health` + `/ready`, public `/health` + webhook verify handshake, Page token via Graph `/me`, and Page subscription via `/me/subscribed_apps` (secrets never printed).
-6. Send a real Messenger message to the Page and follow one `mid` through the JSON logs: `webhook accepted` → `worker processed` → `opencode reply` → `outbox sent`; the reply should arrive in Messenger and `/ready` should stay 200.
+Follow [the private setup guide](docs/ket-noi.md) and [live checklist](docs/p9-checklist.md). Expose only the bot port through HTTPS. Use `npm run preflight -- --url https://YOUR-TUNNEL.trycloudflare.com` after pairing. A green report does not prove that the AI provider can complete an edit. Confirm with a small task and inspect the diff.
 
 ## APISIX gateway (Phase 10, optional)
 

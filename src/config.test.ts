@@ -74,9 +74,11 @@ captureError({ SEND_THROTTLE_MS: "-1" }, /SEND_THROTTLE_MS/);
 captureError({ RECONCILE_MS: "1.5" }, /RECONCILE_MS/);
 captureError({ OUTBOX_MAX_ATTEMPTS: "99999999999999999999" }, /OUTBOX_MAX_ATTEMPTS/);
 
+const optional = { metaAppId: undefined, pageId: undefined, ownerPsid: undefined, pairingCode: undefined, opencodePassword: undefined };
 const baseEnv = { VERIFY_TOKEN: "verify-1", APP_SECRET: "secret-1" };
 
 assert.deepEqual(loadConfig(baseEnv), {
+  ...optional,
   host: "127.0.0.1",
   port: 3000,
   verifyToken: "verify-1",
@@ -84,7 +86,7 @@ assert.deepEqual(loadConfig(baseEnv), {
   opencodeUrl: undefined,
   opencodeTimeoutMs: 60000,
   pageAccessToken: undefined,
-  fbGraphUrl: "https://graph.facebook.com/v21.0",
+  fbGraphUrl: "https://graph.facebook.com/v25.0",
   fbTimeoutMs: 15000,
   outboxPollMs: 1000,
   dbPath: "./data.db",
@@ -120,6 +122,7 @@ assert.deepEqual(
     OUTBOX_MAX_ATTEMPTS: "4",
   }),
   {
+    ...optional,
     host: "0.0.0.0",
     port: 3100,
     verifyToken: "verify-1",
@@ -157,7 +160,7 @@ const emptyOptional = loadConfig({
 assert.equal(emptyOptional.host, "127.0.0.1");
 assert.equal(emptyOptional.pageAccessToken, undefined);
 assert.equal(emptyOptional.opencodeUrl, undefined);
-assert.equal(emptyOptional.fbGraphUrl, "https://graph.facebook.com/v21.0");
+assert.equal(emptyOptional.fbGraphUrl, "https://graph.facebook.com/v25.0");
 assert.equal(emptyOptional.logLevel, "info");
 assert.equal(emptyOptional.dbPath, "./data.db");
 assert.equal(emptyOptional.workerDelayMs, 0);
@@ -181,5 +184,8 @@ captureConfigError({ ...baseEnv, WORKER_DELAY_MS: "-1" }, /WORKER_DELAY_MS/);
 captureConfigError({ ...baseEnv, LOG_LEVEL: "verbose" }, /LOG_LEVEL/);
 captureConfigError({ ...baseEnv, REDIS_URL: "http://127.0.0.1:6379" }, /REDIS_URL/);
 captureConfigError({ ...baseEnv, OUTBOX_MAX_ATTEMPTS: "x" }, /OUTBOX_MAX_ATTEMPTS/);
+
+captureConfigError({ ...baseEnv, OPENCODE_URL: "http://user:secret@localhost" }, /OPENCODE_URL/);
+captureConfigError({ ...baseEnv, OPENCODE_URL: "http://localhost", APP_SECRET: "dev_app_secret" }, /APP_SECRET/);
 
 console.log("config ok");

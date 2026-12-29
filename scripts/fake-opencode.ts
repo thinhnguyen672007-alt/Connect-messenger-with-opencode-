@@ -13,6 +13,10 @@ function sendJson(res: ServerResponse, status: number, body: unknown): void {
 const server = createServer((req, res) => {
   const url = req.url ?? "";
 
+  if (req.method === "GET" && url === "/global/health") {
+    sendJson(res, 200, { healthy: true, version: "1.19.0" });
+    return;
+  }
   if (req.method === "POST" && url === "/session") {
     sendJson(res, 200, { id: "ses_fake" });
     return;

@@ -81,7 +81,7 @@ const graphServer = createServer(async (req, res) => {
     recipientId: body.recipient?.id ?? "",
     text: body.message?.text ?? "",
     at: Date.now(),
-    token: url.searchParams.get("access_token"),
+    token: (req.headers.authorization?.slice(7) ?? null),
   };
   graphRequests.push(request);
   graphHandler(request, res);

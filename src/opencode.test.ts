@@ -100,6 +100,15 @@ try {
     "malformed JSON fails",
   );
 
+  messageScript = (res) => {
+    res.writeHead(200, { "content-type": "application/json" });
+    res.write("{");
+  };
+  await assert.rejects(
+    () => new OpenCodeClient(baseUrl, { timeoutMs: 100 }).generateReply("x"),
+    "stalled response body times out even after headers",
+  );
+
   messageScript = () => {};
   await assert.rejects(
     () => new OpenCodeClient(baseUrl, { timeoutMs: 50 }).generateReply("x"),

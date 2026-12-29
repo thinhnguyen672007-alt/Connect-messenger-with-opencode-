@@ -7,6 +7,7 @@ const TOKEN = "test-page-token-abc123";
 
 type RecordedRequest = {
   url: string;
+  authorization?: string;
   body: {
     recipient?: { id?: string };
     messaging_type?: string;
@@ -27,7 +28,7 @@ const server = createServer(async (req, res) => {
   const chunks: Buffer[] = [];
   for await (const chunk of req) chunks.push(chunk as Buffer);
   const body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
-  requests.push({ url: req.url ?? "", body });
+  requests.push({ authorization: req.headers.authorization, url: req.url ?? "", body });
   script(res);
 });
 
@@ -60,7 +61,12 @@ try {
   assert.deepEqual(single, { messageIds: ["m_1"], chunks: 1 });
   assert.equal(requests.length, 1, "one request per chunk");
   assert.equal(new URL(requests[0].url, baseUrl).pathname, "/me/messages");
-  assert.equal(tokenFrom(requests[0]), TOKEN, "token present in query");
+  assert.equal(tokenFrom(requests[0]), null);
+  assert.equal(requests[0].authorization, `Bearer ${TOKEN}`);
+  const restricted = new MessengerClient(baseUrl, TOKEN, { ownerPsid: "user_1", secrets: ["server-secret"] });
+  await assert.rejects(() => restricted.sendText("other", "old outbox row"), /owner/);
+  await assert.rejects(() => restricted.sendText("user_1", "server-secret"), /credential/);
+  assert.equal(requests.length, 1);
   assert.deepEqual(requests[0].body, {
     recipient: { id: "user_1" },
     messaging_type: "RESPONSE",

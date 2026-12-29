@@ -7,11 +7,11 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
 const HOST = "127.0.0.1";
-const PORT = 3000;
+const PORT = 15400;
 const BASE_URL = `http://${HOST}:${PORT}`;
-const FAKE_OPENCODE_PORT = Number(process.env.FAKE_OPENCODE_PORT ?? 4097);
+const FAKE_OPENCODE_PORT = 15401;
 const FAKE_OPENCODE_URL = `http://${HOST}:${FAKE_OPENCODE_PORT}`;
-const FAKE_GRAPH_PORT = Number(process.env.FAKE_GRAPH_PORT ?? 4098);
+const FAKE_GRAPH_PORT = 15402;
 const FAKE_GRAPH_URL = `http://${HOST}:${FAKE_GRAPH_PORT}`;
 const VERIFY_TOKEN = "test-verify";
 const APP_SECRET = "test-secret";
@@ -30,7 +30,7 @@ const payload = {
           sender: { id: SENDER_ID },
           recipient: { id: "PAGE_1" },
           timestamp: Date.now(),
-          message: { mid: MID, text: "hello send" },
+          message: { mid: MID, text: "/code hello send" },
         },
       ],
     },
@@ -203,14 +203,14 @@ async function getGraphRequests(): Promise<GraphRequest[]> {
   return (await res.json()) as GraphRequest[];
 }
 
-async function post(signature: string): Promise<number> {
+async function post(signature: string, body = rawBody): Promise<number> {
   const res = await fetch(`${BASE_URL}/webhook`, {
     method: "POST",
     headers: {
       "content-type": "application/json",
       "x-hub-signature-256": signature,
     },
-    body: rawBody,
+    body,
   });
   await res.text();
   return res.status;
@@ -219,27 +219,50 @@ async function post(signature: string): Promise<number> {
 async function main(): Promise<void> {
   const fakeOpenCode = spawnTracked("npx", ["tsx", "scripts/fake-opencode.ts"], {
     ...process.env,
-    FAKE_OPENCODE_PORT: String(FAKE_OPENCODE_PORT),
+    FAKE_HOST: HOST, FAKE_OPENCODE_PORT: String(FAKE_OPENCODE_PORT),
   });
   const fakeGraph = spawnTracked("npx", ["tsx", "scripts/fake-graph.ts"], {
     ...process.env,
-    FAKE_GRAPH_PORT: String(FAKE_GRAPH_PORT),
+    FAKE_HOST: HOST, FAKE_GRAPH_PORT: String(FAKE_GRAPH_PORT),
   });
-  const srv = spawnTracked("npx", ["tsx", "src/server.ts"], {
+  const startBot = (owner: string) => spawnTracked("npx", ["tsx", "src/server.ts"], {
     ...process.env,
+    HOST, PORT: String(PORT), REDIS_URL: "", PAIRING_CODE: "only-for-test",
     VERIFY_TOKEN,
     APP_SECRET,
     DB_PATH: dbPath,
+    PAGE_ID: "PAGE_1",
+    OWNER_PSID: owner,
+    OPENCODE_SERVER_PASSWORD: "fake-only",
     OPENCODE_URL: FAKE_OPENCODE_URL,
     PAGE_ACCESS_TOKEN,
     FB_GRAPH_URL: FAKE_GRAPH_URL,
     OUTBOX_POLL_MS: "100",
   });
 
+  let srv = startBot("");
+  const signed = (body: string) =>
+    post("sha256=" + crypto.createHmac("sha256", APP_SECRET).update(body).digest("hex"), body);
   try {
     await waitForFakeOpenCode(fakeOpenCode.getStderr);
     await waitForFakeGraph(fakeGraph.getStderr);
     await waitForHealth(srv.getStderr);
+    const pair = rawBody.replace("/code hello send", "/pair only-for-test");
+    assert.equal(await post(validSignature), 200);
+    assert.equal(await signed(pair), 200);
+    await sleep(100);
+    assert.match(srv.getStdout(), /pairing candidate/);
+    assert.ok(!srv.getStdout().includes("only-for-test"));
+    assert.equal(readState().senderId, null);
+    await shutdown(srv.child);
+    srv = startBot(SENDER_ID);
+    await waitForHealth(srv.getStderr);
+    assert.equal(await post(validSignature + "xx"), 403);
+    assert.equal(await post("bad", "x".repeat(1024 * 1024 + 1)), 413);
+    assert.equal(await signed(rawBody.replace(SENDER_ID, "OTHER")), 200);
+    assert.equal(await signed(rawBody.replaceAll("PAGE_1", "OTHER")), 200);
+    assert.equal(await signed(rawBody.replace("/code ", "")), 200);
+    assert.equal(readState().senderId, null, "ignored messages never reach SQLite");
     assert.match(srv.getStdout(), /redis: not configured, poll sender active/);
     assert.match(srv.getStdout(), /messenger sender enabled/);
 

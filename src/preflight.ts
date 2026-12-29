@@ -1,6 +1,7 @@
+import { OpenCodeClient } from "./opencode.js";
 import { loadConfig } from "./config.js";
 import type { Config } from "./config.js";
-import { pingRedis } from "./redis.js";
+import { pingRedis, probeRedis } from "./redis.js";
 import type { RedisPingLike } from "./redis.js";
 
 export type PreflightStatus = "ok" | "warn" | "fail";
@@ -11,17 +12,11 @@ export type PreflightResult = {
   detail: string;
 };
 
-export type PreflightRedis = RedisPingLike & {
-  disconnect?(): void;
-  quit?(): Promise<unknown>;
-};
-
 export type PreflightOptions = {
   env?: NodeJS.ProcessEnv;
   publicUrl?: string;
   fetchImpl?: typeof fetch;
   redis?: RedisPingLike;
-  connectRedis?: (url: string) => PreflightRedis;
   timeoutMs?: number;
 };
 
@@ -39,14 +34,13 @@ async function fetchWithTimeout(
   fetchImpl: typeof fetch,
   url: string,
   timeoutMs: number,
+  token?: string,
 ): Promise<Response> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    return await fetchImpl(url, { signal: controller.signal });
-  } finally {
-    clearTimeout(timer);
-  }
+  return fetchImpl(url, {
+    signal: AbortSignal.timeout(timeoutMs),
+    redirect: "error",
+    headers: token ? { authorization: `Bearer ${token}` } : undefined,
+  });
 }
 
 async function readJson(res: Response): Promise<Record<string, unknown> | undefined> {
@@ -73,7 +67,8 @@ function parsePublicUrl(raw: string): string | undefined {
   try {
     const parsed = new URL(raw);
     if (
-      (parsed.protocol !== "http:" && parsed.protocol !== "https:") ||
+      parsed.protocol !== "https:" ||
+      parsed.pathname !== "/" || parsed.search || parsed.hash ||
       !parsed.hostname ||
       parsed.username ||
       parsed.password
@@ -120,8 +115,27 @@ export async function runPreflight(options: PreflightOptions = {}): Promise<Pref
     });
   }
 
+  for (const [key, value] of Object.entries({
+    PAGE_ID: config.pageId, META_APP_ID: config.metaAppId,
+    OWNER_PSID: config.ownerPsid, OPENCODE_SERVER_PASSWORD: config.opencodePassword,
+  })) {
+    results.push({
+      name: `env.${key.toLowerCase()}`,
+      status: value ? "ok" : "fail",
+      detail: value ? "set" : `${key} is missing`,
+    });
+  }
+
   if (config.opencodeUrl) {
-    results.push({ name: "env.opencode_url", status: "ok", detail: config.opencodeUrl });
+    results.push({ name: "env.opencode_url", status: "ok", detail: "set" });
+    const client = new OpenCodeClient(config.opencodeUrl, {
+      fetchImpl, password: config.opencodePassword,
+    });
+    const healthy = await client.healthy(timeoutMs);
+    results.push({
+      name: "opencode.health", status: healthy ? "ok" : "fail",
+      detail: healthy ? "OpenCode 1.x online" : "check OpenCode 1.x, OPENCODE_URL and password",
+    });
   } else {
     results.push({
       name: "env.opencode_url",
@@ -133,20 +147,14 @@ export async function runPreflight(options: PreflightOptions = {}): Promise<Pref
   if (!config.queue.redisUrl) {
     results.push({ name: "redis", status: "ok", detail: "not configured (poll sender active)" });
   } else {
-    const redis = options.redis ?? options.connectRedis?.(config.queue.redisUrl);
-    if (!redis) {
-      results.push({ name: "redis", status: "fail", detail: "REDIS_URL is set but no Redis connector was provided" });
-    } else {
-      const reachable = await pingRedis(redis, timeoutMs);
-      results.push(
-        reachable
-          ? { name: "redis", status: "ok", detail: "reachable" }
-          : { name: "redis", status: "fail", detail: "REDIS_URL is set but Redis is unreachable" },
-      );
-      if (!options.redis) {
-        (redis as PreflightRedis).disconnect?.();
-      }
-    }
+    const reachable = options.redis
+      ? await pingRedis(options.redis, timeoutMs)
+      : (await probeRedis(config.queue.redisUrl, { timeoutMs })) === "yes";
+    results.push(
+      reachable
+        ? { name: "redis", status: "ok", detail: "reachable" }
+        : { name: "redis", status: "fail", detail: "REDIS_URL is set but Redis is unreachable" },
+    );
   }
 
   const localBase = `http://127.0.0.1:${config.port}`;
@@ -171,7 +179,11 @@ export async function runPreflight(options: PreflightOptions = {}): Promise<Pref
     const body = await readJson(res);
     if (res.status === 200 && body?.ready === true) {
       const checks = body.checks as { sender?: unknown } | undefined;
-      results.push({ name: "local.ready", status: "ok", detail: `ready (sender=${String(checks?.sender ?? "unknown")})` });
+      const enabled = checks?.sender === "poll" || checks?.sender === "bullmq";
+      results.push({
+        name: "local.ready", status: enabled ? "ok" : "fail",
+        detail: enabled ? `ready (sender=${checks?.sender})` : "sender disabled; check .env and restart",
+      });
     } else {
       results.push({
         name: "local.ready",
@@ -195,7 +207,7 @@ export async function runPreflight(options: PreflightOptions = {}): Promise<Pref
       results.push({
         name: "public.url",
         status: "fail",
-        detail: "must be a valid http:// or https:// URL without credentials",
+        detail: "use the HTTPS origin only, without /webhook, credentials or query",
       });
     } else {
       try {
@@ -246,31 +258,36 @@ export async function runPreflight(options: PreflightOptions = {}): Promise<Pref
     try {
       const res = await fetchWithTimeout(
         fetchImpl,
-        `${config.fbGraphUrl}/me?fields=id,name&access_token=${encodeURIComponent(token)}`,
-        timeoutMs,
+        `${config.fbGraphUrl}/me?fields=id,name`,
+        timeoutMs, token,
       );
       const body = await readJson(res);
       if (res.status === 200 && typeof body?.id === "string") {
         const name = typeof body.name === "string" ? body.name : "page";
         results.push({
           name: "graph.me",
-          status: "ok",
-          detail: `Page token valid (${name}, id=${body.id})`,
+          status: body.id === config.pageId ? "ok" : "fail",
+          detail: body.id === config.pageId ? `Page token valid (${name}, id=${body.id})`
+            : `PAGE_ID does not match token (id=${body.id})`,
         });
         try {
           const subRes = await fetchWithTimeout(
             fetchImpl,
-            `${config.fbGraphUrl}/me/subscribed_apps?access_token=${encodeURIComponent(token)}`,
-            timeoutMs,
+            `${config.fbGraphUrl}/me/subscribed_apps`,
+            timeoutMs, token,
           );
           const subBody = await readJson(subRes);
           const subError = subBody?.error as GraphError | undefined;
           const apps = Array.isArray(subBody?.data) ? subBody.data : [];
-          if (subRes.status === 200 && !subError && apps.length > 0) {
+          const app = apps.find((item) => item?.id && item.id === config.metaAppId);
+          if (subRes.status === 200 && !subError && app) {
+            const fields = app.subscribed_fields;
+            const known = Array.isArray(fields);
+            const messages = known && fields.includes("messages");
             results.push({
               name: "graph.page_subscription",
-              status: "ok",
-              detail: `${apps.length} app(s) subscribed to the Page`,
+              status: messages ? "ok" : known ? "fail" : "warn",
+              detail: messages ? "app subscribed to messages" : "verify messages in the app dashboard",
             });
           } else if (subError) {
             results.push({
@@ -283,7 +300,7 @@ export async function runPreflight(options: PreflightOptions = {}): Promise<Pref
               name: "graph.page_subscription",
               status: "fail",
               detail:
-                "no app subscribed to the Page; subscribe it in the Meta dashboard or POST /<PAGE_ID>/subscribed_apps",
+                "META_APP_ID not found on this Page; subscribe the correct app in Meta dashboard",
             });
           }
         } catch {

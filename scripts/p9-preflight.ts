@@ -1,6 +1,5 @@
 import fs from "node:fs";
 import { runPreflight } from "../src/preflight.js";
-import { createRedisConnection } from "../src/redis.js";
 
 if (typeof process.loadEnvFile === "function" && fs.existsSync(".env")) {
   try {
@@ -24,11 +23,6 @@ const publicUrl = argValue(args, "--url") ?? process.env.PUBLIC_URL;
 const report = await runPreflight({
   env: process.env,
   publicUrl,
-  connectRedis: (url) => {
-    const conn = createRedisConnection(url);
-    conn.on("error", () => {});
-    return conn;
-  },
 });
 
 for (const result of report.results) {

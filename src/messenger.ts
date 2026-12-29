@@ -49,12 +49,16 @@ export class MessengerClient {
   private readonly baseUrl: string;
   private readonly token: string;
   private readonly timeoutMs: number;
+  private readonly ownerPsid?: string;
+  private readonly secrets: string[];
 
   constructor(
     baseUrl: string,
     token: string,
-    { timeoutMs = 15000 }: { timeoutMs?: number } = {},
+    { timeoutMs = 15000, ownerPsid, secrets = [] }: { timeoutMs?: number; ownerPsid?: string; secrets?: string[] } = {},
   ) {
+    this.secrets = secrets;
+    this.ownerPsid = ownerPsid;
     this.baseUrl = baseUrl;
     this.token = token;
     this.timeoutMs = timeoutMs;
@@ -64,6 +68,12 @@ export class MessengerClient {
     recipientId: string,
     text: string,
   ): Promise<{ messageIds: string[]; chunks: number }> {
+    if (this.ownerPsid && recipientId !== this.ownerPsid) {
+      throw new MessengerError("permanent", "recipient is not the configured owner");
+    }
+    if (this.secrets.some((secret) => secret && text.includes(secret))) {
+      throw new MessengerError("permanent", "blocked: reply contained a credential");
+    }
     const chunks = splitMessageText(text);
     if (chunks.length === 0) {
       throw new MessengerError("permanent", "unknown: empty message text");
@@ -83,10 +93,11 @@ export class MessengerClient {
     try {
       try {
         res = await fetch(
-          `${this.baseUrl}/me/messages?access_token=${encodeURIComponent(this.token)}`,
+          `${this.baseUrl}/me/messages`,
           {
             method: "POST",
-            headers: { "content-type": "application/json" },
+            redirect: "error",
+            headers: { "content-type": "application/json", authorization: `Bearer ${this.token}` },
             body: JSON.stringify({
               recipient: { id: recipientId },
               messaging_type: "RESPONSE",

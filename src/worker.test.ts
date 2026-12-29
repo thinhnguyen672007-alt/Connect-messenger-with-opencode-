@@ -341,12 +341,13 @@ try {
     const after = failureDb
       .prepare("SELECT processed_at FROM messages WHERE mid = ?")
       .get("after") as { processed_at: number | null };
-    assert.equal(bad.processed_at, null, "failed job leaves processed_at null");
+    assert.notEqual(bad.processed_at, null, "failed edit queues a warning instead of repeating");
     assert.notEqual(after.processed_at, null, "following job still completes");
 
-    const rows = failureDb.prepare("SELECT mid FROM outbox").all() as Array<{ mid: string }>;
-    assert.equal(rows.length, 1, "failed job writes no outbox row");
-    assert.equal(rows[0].mid, "after", "only the successful job lands in outbox");
+    const rows = failureDb.prepare("SELECT mid, reply_text FROM outbox ORDER BY id").all();
+    assert.equal(rows.length, 2);
+    assert.match(String(rows[0].reply_text), /git diff/);
+    assert.equal(rows[1].mid, "after");
   } finally {
     failureDb.close();
     rmSync(failureDir, { recursive: true, force: true });
